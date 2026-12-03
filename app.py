@@ -320,6 +320,9 @@ async def on_button(update: Update, ctx):
     if act in ("list", "clear") and rest != "hishook":
         if act == "clear":
             db.clear(hh, "main", "done")
+        else:  # refresh: re-match every open item against the latest catalogs and rules
+            for it in db.items(hh):
+                compute_offers(hh, it["id"])
         t, kb = list_view(hh)
         return await qry.edit_message_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
     if act == "clear" and rest == "hishook":
@@ -351,7 +354,7 @@ async def on_button(update: Update, ctx):
     if act == "alt":
         rows = []
         for s in ("hinam", "telem", "hishook"):
-            for i, p in enumerate(m.candidates(it["text"], s, 3)):
+            for i, p in enumerate(m.candidates(it["text"], s, 3, strict=False)):
                 rows.append([B(f"{LABEL[s].split()[0]} · {ils(p['price'])} · {p['name']}"[:62],
                                callback_data=f"pick:{it['id']}:{s}:{i}")])
         rows.append([B("↩️ חזרה", callback_data=f"back:{it['id']}")])
@@ -359,7 +362,7 @@ async def on_button(update: Update, ctx):
                                            parse_mode=ParseMode.HTML, reply_markup=KB(rows))
     if act == "pick":
         s, i = parts[1], int(parts[2])
-        cands = m.candidates(it["text"], s, 3)
+        cands = m.candidates(it["text"], s, 3, strict=False)
         if i < len(cands):
             db.set_pref(hh, m.norm(it["text"]), s, cands[i]["key"])
         it = compute_offers(hh, it["id"])

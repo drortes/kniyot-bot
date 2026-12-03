@@ -60,26 +60,69 @@ GENERIC = {
 }
 
 
-def candidates(query, source, limit=3):
+# Plain staples -> what a household means by default (fresh, regular size, no flavour).
+DEFAULTS = {
+    "חלב": "חלב טרי 3% 1 ליטר", "לחם": "לחם אחיד פרוס", "ביצים": "ביצים L 12", "ביצה": "ביצים L 12",
+    "קוטג": "קוטג 5% 250 גרם", "גבינה לבנה": "גבינה לבנה 5% 250 גרם", "גבינה צהובה": "גבינה צהובה פרוסה 28%",
+    "שמנת": "שמנת חמוצה 15%", "שמנת מתוקה": "שמנת מתוקה 32%", "יוגורט": "יוגורט 3%", "חמאה": "חמאה 200 גרם",
+    "לבן": "לבן 3%", "אשל": "אשל 3%", "סוכר": "סוכר לבן 1 ק\"ג", "קמח": "קמח לבן 1 ק\"ג",
+    "מלח": "מלח שולחן 1 ק\"ג", "שמן": "שמן קנולה 1 ליטר", "שמן זית": "שמן זית כתית מעולה 750 מ\"ל",
+    "אורז": "אורז פרסי 1 ק\"ג", "פסטה": "ספגטי 500 גרם", "קפה": "קפה נמס", "תה": "תה ויסוצקי",
+    "טחינה": "טחינה גולמית", "נייר טואלט": "נייר טואלט 32 גלילים", "מגבונים": "מגבונים לחים",
+    "עגבניות": "עגבניה", "מלפפונים": "מלפפון", "בננות": "בננה", "תפוחים": "תפוח", "בצל": "בצל יבש",
+    "תפוחי אדמה": "תפוח אדמה", "גזר": "גזר", "חזה עוף": "חזה עוף טרי", "שניצל": "שניצל עוף טרי",
+    "פיתות": "פיתות", "במבה": "במבה 80 גרם", "קורנפלקס": "קורנפלקס",
+}
+# Words that turn a staple into a variant: a product carrying one is skipped unless the user wrote it.
+VARIANTS = [
+    "קוקוס", "שקדים", "סויה", "שיבולת", "אורז", "עמיד", "שוקו", "שוקולד", "קקאו", "וניל", "תות", "בננה",
+    "ללא לקטוז", "לקטוז", "דל", "לייט", "light", "0%", "1%", "אורגני", "מועשר", "בטעם", "קפה", "ממרח", "חטיף",
+    "אבקת", "מרוכז", "מותסס", "עזים", "כבשים", "ללא גלוטן", "מלא", "כוסמין", "שיפון", "קרם", "רוטב",
+    "מוקפא", "קפוא", "תרסיס", "עוגה", "עוגיות", "וופל", "ביסקוויט", "גלידה", "פודינג", "מעדן", "משקה",
+    "קציפה", "מארז", "קטן", "מיני", "חלבה", "סבון", "שמפו", "סכין", "מזון לחתולים", "מזון לכלבים",
+]
+
+
+def _tokens(s):
+    return set(re.findall(r"[\w%]+", (s or "").lower()))
+
+
+def _has(tokens, phrase):
+    """phrase words all present as whole words (Hebrew prefixes ה/ו/ב/ל/מ/ש allowed)."""
+    def ok(w):
+        return any(t == w or (len(t) == len(w) + 1 and t[0] in "הובלמש" and t[1:] == w) for t in tokens)
+    return all(ok(w) for w in _tokens(phrase))
+
+
+def _variant_hits(name, query):
+    nt, qt = _tokens(name), _tokens(query)
+    return [v for v in VARIANTS if _has(nt, v) and not _has(qt, v)]
+
+
+def candidates(query, source, limit=3, strict=True):
     prods, names = _load(source)
     if not prods:
         return []
-    qn = norm(query)
+    raw = norm(query)
+    qn = norm(DEFAULTS.get(raw) or DEFAULTS.get(raw.rstrip("ים")) or query)
     if source == "hishook":
         for brand, generic in GENERIC.items():
             if norm(brand) in qn:
                 qn = qn.replace(norm(brand), norm(generic))
-    hits = process.extract(qn, names, scorer=fuzz.token_set_ratio, limit=40, score_cutoff=70)
+    hits = process.extract(qn, names, scorer=fuzz.token_set_ratio, limit=80, score_cutoff=60)
+    head = qn.split()[0] if qn else ""
     ranked = []
     for _, score, idx in hits:
         n = names[idx]
-        bonus = 0
-        if n.startswith(qn):
-            bonus += 12
-        elif re.search(rf"(^| ){re.escape(qn.split()[0])}( |$)", n):
-            bonus += 5
-        bonus -= min(len(n) - len(qn), 60) / 6  # prefer tighter names
-        bonus += fuzz.partial_ratio(qn, n) / 20
+        if head and not _has(_tokens(n), head):  # the item word itself must appear
+            continue
+        bad = _variant_hits(prods[idx]["name"], f"{query} {qn}")
+        if bad and strict:
+            continue
+        bonus = fuzz.token_set_ratio(qn, n) / 4 - 25 * len(bad)  # variants last when shown at all
+        if n.startswith(head):
+            bonus += 15
+        bonus -= min(len(n) - len(qn), 60) / 5  # prefer plain, short names
         ranked.append((score + bonus, prods[idx]))
     ranked.sort(key=lambda x: -x[0])
     return [p for _, p in ranked[:limit]]
