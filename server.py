@@ -4,6 +4,7 @@ HaHishook sits behind a Cloudflare browser check, so the catalog is read in the 
 Chrome (as a normal visitor) and handed to /sync-receive via postMessage; that page posts it to
 /import/hishook with the import key the owner stored once by opening the /synclink link."""
 import contextlib
+import json
 import logging
 import os
 import time
@@ -24,7 +25,7 @@ TOKEN = os.environ["BOT_TOKEN"]
 PUBLIC = (os.environ.get("WEBHOOK_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
 HOOK_PATH = "/tg-" + TOKEN.split(":")[0]
 SECRET = os.environ.get("WEBHOOK_SECRET")
-HISHOOK_ORIGIN = "https://hahishook.com"
+SYNC_ORIGINS = {"https://hahishook.com": "hishook", "https://www.hinam-plus.com": "hinam"}
 tg = botapp.build()
 
 PAGE = """<!doctype html><html dir="rtl" lang="he"><meta charset="utf-8">
@@ -42,27 +43,31 @@ st.textContent = ok ? '✅ הדפדפן הזה מחובר לסנכרון. אפש
 """
 
 RECEIVE_JS = """
+const ORIGINS = %(origins)s;
 const st = document.getElementById('status'), key = localStorage.getItem('kniyot_import_key');
+let opener = window.opener, openerOrigin = null;
 function done(state, msg) { st.dataset.state = state; st.textContent = msg;
-  if (window.opener) window.opener.postMessage({kniyot: 'result', state, msg}, '%(origin)s'); }
-async function report(err) { try { await fetch('/sync-error', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Import-Key': key || ''}, body: JSON.stringify({error: err})}); } catch (e) {} }
-if (!key) done('error', '❌ אין מפתח סנכרון בדפדפן הזה. שלחו לבוט /synclink.');
-else if (!window.opener) done('error', '❌ הדף צריך להיפתח מתוך החישוק.');
+  if (opener && openerOrigin) opener.postMessage({kniyot: 'result', state, msg}, openerOrigin); }
+async function report(source, err) { try { await fetch('/sync-error/' + source, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Import-Key': key || ''}, body: JSON.stringify({error: err})}); } catch (e) {} }
+if (!key) st.textContent = '❌ אין מפתח סנכרון בדפדפן הזה. שלחו לבוט /synclink.';
+else if (!opener) st.textContent = '❌ הדף צריך להיפתח מתוך אתר החנות.';
 else {
-  st.textContent = '⏳ ממתין לנתונים מהחישוק…';
+  st.textContent = '⏳ ממתין לנתונים…';
   window.addEventListener('message', async (ev) => {
-    if (ev.origin !== '%(origin)s' || !ev.data || ev.data.kniyot !== 'catalog') return;
-    if (ev.data.error) { await report(ev.data.error); return done('error', '❌ ' + ev.data.error); }
+    const source = ORIGINS[ev.origin];
+    if (!source || !ev.data || ev.data.kniyot !== 'catalog') return;
+    openerOrigin = ev.origin;
+    if (ev.data.error) { await report(source, ev.data.error); return done('error', '❌ ' + ev.data.error); }
     try {
-      const r = await fetch('/import/hishook', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Import-Key': key}, body: JSON.stringify(ev.data.products)});
+      const r = await fetch('/import/' + source, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Import-Key': key}, body: JSON.stringify(ev.data.products)});
       const j = await r.json();
-      if (!r.ok) { await report(j.error || ('HTTP ' + r.status)); return done('error', '❌ ' + (j.error || r.status)); }
-      done('ok', '✅ סונכרנו ' + j.count + ' מוצרים');
-    } catch (e) { await report(String(e)); done('error', '❌ ' + e); }
+      if (!r.ok) { await report(source, j.error || ('HTTP ' + r.status)); return done('error', '❌ ' + (j.error || r.status)); }
+      done('ok', '✅ ' + source + ': סונכרנו ' + j.count + ' מוצרים');
+    } catch (e) { await report(source, String(e)); done('error', '❌ ' + e); }
   });
-  window.opener.postMessage({kniyot: 'ready'}, '%(origin)s');
+  for (const o of Object.keys(ORIGINS)) { try { opener.postMessage({kniyot: 'ready'}, o); } catch (e) {} }
 }
-""" % {"origin": HISHOOK_ORIGIN}
+""" % {"origins": json.dumps(SYNC_ORIGINS)}
 
 
 def _key_ok(request):
@@ -84,31 +89,37 @@ async def sync_receive(request):
     return HTMLResponse(PAGE % ("…", RECEIVE_JS))
 
 
-async def import_hishook(request: Request):
+async def import_catalog(request: Request):
+    src = request.path_params["source"]
     if not _key_ok(request):
         return JSONResponse({"error": "bad key"}, status_code=403)
+    if src not in sources.PARSERS:
+        return JSONResponse({"error": "unknown source"}, status_code=404)
+    label = botapp.LABEL[src]
     try:
-        prods = sources.parse_hishook(await request.json())
+        prods = sources.PARSERS[src](await request.json())
     except Exception as e:
         return JSONResponse({"error": f"bad payload: {e}"}, status_code=400)
-    if len(prods) < 100:  # a real catalog has ~900 products; refuse obviously broken syncs
-        await botapp.alert(tg.bot, f"סנכרון החישוק החזיר רק {len(prods)} מוצרים – לא עודכן.")
+    if len(prods) < sources.MIN_PRODUCTS[src]:  # refuse obviously broken syncs
+        db.source_error(src, f"only {len(prods)} products")
+        await botapp.alert(tg.bot, f"סנכרון {label} החזיר רק {len(prods)} מוצרים – לא עודכן.")
         return JSONResponse({"error": f"only {len(prods)} products"}, status_code=422)
-    was_failing = db.get_setting("hishook_sync_failing") == "1"
-    db.replace_catalog("hishook", prods)
-    db.set_setting("hishook_sync_failing", "0")
+    was_failing = db.get_setting(f"{src}_sync_failing") == "1"
+    db.replace_catalog(src, prods)
+    db.set_setting(f"{src}_sync_failing", "0")
     if was_failing:
-        await botapp.alert(tg.bot, f"✅ סנכרון החישוק חזר לעבוד ({len(prods)} מוצרים).")
+        await botapp.alert(tg.bot, f"✅ סנכרון {label} חזר לעבוד ({len(prods)} מוצרים).")
     return JSONResponse({"count": len(prods)})
 
 
 async def sync_error(request: Request):
-    if not _key_ok(request):
+    src = request.path_params["source"]
+    if not _key_ok(request) or src not in sources.PARSERS:
         return JSONResponse({"error": "bad key"}, status_code=403)
     err = str((await request.json()).get("error", "unknown"))[:300]
-    db.source_error("hishook", err)
-    db.set_setting("hishook_sync_failing", "1")
-    await botapp.alert(tg.bot, f"סנכרון החישוק נכשל: <code>{botapp.H(err)}</code>")
+    db.source_error(src, err)
+    db.set_setting(f"{src}_sync_failing", "1")
+    await botapp.alert(tg.bot, f"סנכרון {botapp.LABEL[src]} נכשל: <code>{botapp.H(err)}</code>")
     return JSONResponse({"ok": True})
 
 
@@ -142,8 +153,8 @@ async def lifespan(_app):
 web = Starlette(routes=[
     Route(HOOK_PATH, telegram_hook, methods=["POST"]),
     Route("/sync", sync_page), Route("/sync-receive", sync_receive),
-    Route("/import/hishook", import_hishook, methods=["POST"]),
-    Route("/sync-error", sync_error, methods=["POST"]),
+    Route("/import/{source}", import_catalog, methods=["POST"]),
+    Route("/sync-error/{source}", sync_error, methods=["POST"]),
     Route("/", health), Route("/health", health),
 ], lifespan=lifespan)
 

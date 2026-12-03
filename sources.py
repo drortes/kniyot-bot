@@ -191,7 +191,29 @@ async def fetch_wolt(client, slug):
 HINAM_UNIT = {2: ("g", 1), 5: ("ml", 1), 6: ("ml", 1000)}  # unitOfMeasure.id -> (kind, factor)
 
 
+def parse_hinam(items, base="https://www.hinam-plus.com"):
+    """items: Hinam Plus /products objects (or trimmed copies from the Chrome sync)."""
+    out = []
+    for p in items:
+        price = (p.get("branch") or {}).get("regularPrice")
+        name = p.get("localName") or _name(p.get("names"))
+        if not price or not name:
+            continue
+        item = {"key": str(p.get("barcode") or p["id"]), "name": name.strip(), "price": float(price),
+                "url": base, "unit_price": None, "unit": None}
+        uom = (p.get("unitOfMeasure") or {}).get("id")
+        if uom in HINAM_UNIT and p.get("weight"):
+            kind, f = HINAM_UNIT[uom]
+            amount = p["weight"] * f
+            if amount > 0:
+                item["unit_price"] = round(item["price"] / amount * 100, 2)
+                item["unit"] = "100 גרם" if kind == "g" else "100 מ\"ל"
+        out.append(with_unit_price(item))
+    return out
+
+
 async def fetch_hinam(client):
+    """Direct server fetch - Cloudflare answers 403 to servers, so normally synced from Chrome."""
     import json as _json
     base = os.environ.get("HINAM_URL", "https://www.hinam-plus.com")
     rid = os.environ.get("HINAM_RETAILER", "1054")
@@ -199,33 +221,25 @@ async def fetch_hinam(client):
     flt = _json.dumps({"must": {"exists": ["family.id", "branch.regularPrice"],
                                 "term": {"branch.isActive": True, "branch.isVisible": True}},
                        "mustNot": {"term": {"branch.regularPrice": 0, "branch.isOutOfStock": True}}})
-    out, offset = [], 0
+    raw, offset = [], 0
     while True:
         r = await client.get(f"{base}/v2/retailers/{rid}/branches/{bid}/products",
                              params={"appId": 4, "filters": flt, "from": offset, "size": 500},
                              headers={"Accept": "application/json"})
         r.raise_for_status()
         batch = r.json().get("products", [])
-        for p in batch:
-            price = (p.get("branch") or {}).get("regularPrice")
-            name = p.get("localName") or _name(p.get("names"))
-            if not price or not name:
-                continue
-            item = {"key": str(p.get("barcode") or p["id"]), "name": name.strip(), "price": float(price),
-                    "url": base, "unit_price": None, "unit": None}
-            uom = (p.get("unitOfMeasure") or {}).get("id")
-            if uom in HINAM_UNIT and p.get("weight"):
-                kind, f = HINAM_UNIT[uom]
-                amount = p["weight"] * f
-                if amount > 0:
-                    item["unit_price"] = round(item["price"] / amount * 100, 2)
-                    item["unit"] = "100 גרם" if kind == "g" else "100 מ\"ל"
-            out.append(with_unit_price(item))
+        raw += batch
         offset += len(batch)
         if len(batch) < 500:
             break
         await asyncio.sleep(0.3)
-    return out
+    return parse_hinam(raw, base)
+
+
+# sources that the server can't reach (Cloudflare) and that arrive via the Chrome sync instead
+BROWSER_SYNCED = [x for x in os.environ.get("BROWSER_SYNCED", "hishook,hinam").split(",") if x]
+PARSERS = {"hishook": lambda items: parse_hishook(items), "hinam": lambda items: parse_hinam(items)}
+MIN_PRODUCTS = {"hishook": 100, "hinam": 1000}
 
 
 async def refresh(which=None):

@@ -55,22 +55,27 @@ async def alert(bot, text):
 
 
 async def check_hishook_sync(bot):
-    """Alert (max once a day) when the HaHishook catalog hasn't been synced for a few days."""
-    st = db.statuses().get("hishook")
-    age_days = (time.time() - st["updated"]) / 86400 if st and st["updated"] else None
-    if age_days is not None and age_days < SYNC_STALE_DAYS:
+    """Alert (max once a day) when a Chrome-synced catalog hasn't been synced for a few days."""
+    if not db.get_setting("sync_link_sent"):
         return
+    st_all = db.statuses()
+    stale = []
+    for src in sources.BROWSER_SYNCED:
+        st = st_all.get(src)
+        age_days = (time.time() - st["updated"]) / 86400 if st and st["updated"] else None
+        if age_days is None or age_days >= SYNC_STALE_DAYS:
+            stale.append(f"{LABEL[src]} ({f'{age_days:.0f} ימים' if age_days is not None else 'עוד לא סונכרן'})")
     last = float(db.get_setting("last_stale_alert", "0"))
-    if time.time() - last < 86400 or not db.get_setting("sync_link_sent"):
+    if not stale or time.time() - last < 86400:
         return
     db.set_setting("last_stale_alert", time.time())
-    when = f"כבר {age_days:.0f} ימים" if age_days is not None else "עדיין לא"
-    await alert(bot, f"מחירי החישוק לא סונכרנו {when}. ייתכן שהסנכרון דרך Chrome נכשל או שהמחשב כבוי.")
+    await alert(bot, "מחירים לא סונכרנו דרך Chrome: " + ", ".join(stale)
+                + ". ייתכן שהסנכרון נכשל או שהמחשב כבוי.")
 
 
 async def maybe_refresh(force=False):
     st = db.statuses()
-    server_sources = [s for s in LABEL if s != "hishook" or os.environ.get("HISHOOK_SERVER_FETCH")]
+    server_sources = [s for s in LABEL if s not in sources.BROWSER_SYNCED]
     stale = [s for s in server_sources if force or s not in st or time.time() - st[s]["updated"] > REFRESH_HOURS * 3600]
     if not stale or _refresh_lock.locked():
         return
@@ -269,7 +274,7 @@ async def synclink_cmd(update: Update, ctx):
     db.set_setting("sync_link_sent", "1")
     try:  # the key only goes to a private chat, never to the group
         await ctx.bot.send_message(update.effective_user.id,
-            "🔗 פתחו את הקישור הזה <b>פעם אחת</b> ב-Chrome של המחשב שמסנכרן את החישוק. "
+            "🔗 פתחו את הקישור הזה <b>פעם אחת</b> ב-Chrome של המחשב שמסנכרן את החישוק וחינם פלוס. "
             "הדפדפן יזכור אותו, ומאז הסנכרון רץ אוטומטית:\n" + link, parse_mode=ParseMode.HTML)
         if update.effective_chat.type != "private":
             await update.message.reply_text("שלחתי לך את הקישור בפרטי 🔒")
