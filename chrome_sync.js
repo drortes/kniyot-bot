@@ -18,6 +18,7 @@ const BOT = 'https://kniyot-bot.onrender.com';
         if (!d.length) break;
         for (const p of d) products.push({
           id: p.id, name: p.name, permalink: p.permalink, is_in_stock: p.is_in_stock,
+          images: (p.images || []).slice(0, 1).map(i => ({ thumbnail: i.thumbnail })),
           prices: { price: p.prices.price, currency_minor_unit: p.prices.currency_minor_unit },
           short_description: (p.short_description || '').replace(/<[^>]+>/g, ' ').slice(0, 160)
         });
@@ -29,6 +30,7 @@ const BOT = 'https://kniyot-bot.onrender.com';
         const d = await json(`/v2/retailers/1054/branches/${branch}/products?appId=4&filters=${f}&from=${from}&size=500`);
         for (const p of d.products || []) products.push({
           id: p.id, localName: p.localName, barcode: p.barcode, weight: p.weight,
+          image: p.image && p.image.url,
           unitOfMeasure: p.unitOfMeasure ? { id: p.unitOfMeasure.id } : null,
           branch: { regularPrice: p.branch && p.branch.regularPrice }
         });

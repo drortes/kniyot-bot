@@ -121,8 +121,10 @@ def parse_hishook(items):
             continue
         desc = re.sub("<[^>]+>", " ", p.get("short_description") or "")
         name = re.sub("<[^>]+>", "", p.get("name") or "").strip()
+        imgs = p.get("images") or []
+        image = (imgs[0].get("thumbnail") or imgs[0].get("src")) if imgs else None
         out.append(with_unit_price({"key": str(p["id"]), "name": re.sub(r"\s+", " ", f"{name} {desc}").strip()[:200],
-                                    "price": price, "url": p.get("permalink")}))
+                                    "price": price, "url": p.get("permalink"), "image": image}))
     return out
 
 
@@ -171,8 +173,10 @@ async def fetch_wolt(client, slug):
             if not it.get("price") or it["id"] in seen:
                 continue
             seen.add(it["id"])
+            imgs = it.get("images") or []
             p = {"key": it.get("barcode_gtin") or it["id"], "name": it["name"].strip(),
-                 "price": it["price"] / 100, "url": url, "unit_price": None, "unit": None}
+                 "price": it["price"] / 100, "url": url, "unit_price": None, "unit": None,
+                 "image": imgs[0].get("url") if imgs else None}
             up = it.get("unit_price") or {}
             if up.get("price") and up.get("unit") in ("gram", "milliliter") and up.get("base"):
                 p["unit_price"] = round(up["price"] / 100 / up["base"] * 100, 2)
@@ -199,8 +203,13 @@ def parse_hinam(items, base="https://www.hinam-plus.com"):
         name = p.get("localName") or _name(p.get("names"))
         if not price or not name:
             continue
+        img = p.get("image")
+        img = img.get("url") if isinstance(img, dict) else img
+        if img:
+            img = re.sub(r"\{\{size\}\}", "large", img)
+            img = re.sub(r"\{\{extension[^}]*\}\}", "jpg", img)
         item = {"key": str(p.get("barcode") or p["id"]), "name": name.strip(), "price": float(price),
-                "url": base, "unit_price": None, "unit": None}
+                "url": base, "unit_price": None, "unit": None, "image": img}
         uom = (p.get("unitOfMeasure") or {}).get("id")
         if uom in HINAM_UNIT and p.get("weight"):
             kind, f = HINAM_UNIT[uom]

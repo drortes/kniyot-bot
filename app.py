@@ -6,12 +6,13 @@ import logging
 import os
 import time
 
-from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup as KB, Update
+from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup as KB, InputMediaPhoto, Update
 from telegram.constants import ParseMode
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
 import db
+import icons
 import matching as m
 import sources
 
@@ -91,10 +92,43 @@ def offer_line(src, p, qty):
     return f"• {LABEL[src]}: <b>{ils(p['price'])}</b>{unit}{total}\n   <i>{H(p['name'][:70])}</i>"
 
 
+def item_icon(it):
+    o = it["offers"]
+    main = o.get("hinam") or o.get("telem") or o.get("hishook") or {}
+    return icons.classify(it["text"], main.get("name", ""))
+
+
+def item_image(it):
+    o = it["offers"]
+    for s in ("hinam", "telem", "hishook"):  # store CDNs first; HaHishook's site sits behind Cloudflare
+        if o.get(s) and o[s].get("image"):
+            return o[s]["image"]
+    return None
+
+
+async def edit(qry, text, kb=None, **kw):
+    """Edit a bot message whether it is a photo card (caption) or plain text."""
+    if qry.message and qry.message.photo:
+        return await qry.edit_message_caption(caption=text, parse_mode=ParseMode.HTML, reply_markup=kb)
+    return await qry.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=kb, **kw)
+
+
+async def send_card(message, it):
+    """Item card with the product photo when there is one; falls back to text if Telegram can't fetch it."""
+    img = item_image(it)
+    if img:
+        try:
+            return await message.reply_photo(photo=img, caption=item_card(it), parse_mode=ParseMode.HTML,
+                                             reply_markup=item_kb(it))
+        except Exception as e:
+            log.info("photo failed (%s), sending text card", e)
+    return await message.reply_text(item_card(it), parse_mode=ParseMode.HTML, reply_markup=item_kb(it))
+
+
 def item_card(it):
     o = it["offers"]
     qty = it["qty"]
-    lines = [f"🛒 <b>{H(it['text'])}</b>" + (f" ×{qty}" if qty > 1 else "")]
+    lines = [f"{item_icon(it)[2]} <b>{H(it['text'])}</b>" + (f" ×{qty}" if qty > 1 else "")]
     for s in ("hinam", "telem"):
         lines.append(offer_line(s, o.get(s), qty))
     a, b = o.get("hinam"), o.get("telem")
@@ -195,7 +229,14 @@ def list_view(hh):
     miss = {"hinam": 0, "telem": 0}
     lines = ["📝 <b>רשימת הקניות</b>"]
     rows = []
+    its = sorted(its, key=lambda it: (item_icon(it)[0], it["id"]))
+    last_dept = None
     for it in its:
+        order, dept, emoji = item_icon(it)
+        if dept != last_dept:
+            rows.append([B(f"── {icons.DEPARTMENTS[order][1] if order < len(icons.DEPARTMENTS) else icons.OTHER[1]} {dept} ──",
+                           callback_data="noop")])
+            last_dept = dept
         o = it["offers"]
         prices = {s: o[s]["price"] * it["qty"] for s in tot if o.get(s)}
         for s in tot:
@@ -204,15 +245,17 @@ def list_view(hh):
             else:
                 miss[s] += 1
         cheapest = min(prices, key=prices.get) if prices else None
-        hs = "  🟢חישוק" if (m.hishook_saving(o) or 0) > 0 else ""
-        where = f" – {LABEL[cheapest].split()[0]} {ils(prices[cheapest])}" if cheapest else ""
-        label = f"⬜ {it['text']}" + (f" ×{it['qty']}" if it['qty'] > 1 else "") + where + hs
+        hs = " 🟢" if (m.hishook_saving(o) or 0) > 0 else ""
+        where = f" · {LABEL[cheapest].split()[0]} {ils(prices[cheapest])}" if cheapest else ""
+        label = f"⬜ {emoji} {it['text']}" + (f" ×{it['qty']}" if it['qty'] > 1 else "") + where + hs
         rows.append([B(label[:60], callback_data=f"done:{it['id']}")])
+    if done:
+        rows.append([B("── ✅ נקנו ──", callback_data="noop")])
     for it in done:
-        rows.append([B(f"✅ {it['text']}"[:60], callback_data=f"undo:{it['id']}")])
+        rows.append([B(f"✅ {item_icon(it)[2]} {it['text']}"[:60], callback_data=f"undo:{it['id']}")])
     lines.append("\n".join(
         f"סה״כ ב{LABEL[s]}: <b>{ils(tot[s])}</b>" + (f" (חסרים {miss[s]})" if miss[s] else "") for s in tot))
-    lines.append("לחיצה על פריט מסמנת שנקנה.")
+    lines.append("לחיצה על פריט מסמנת שנקנה · 🟢 = זול יותר בחישוק")
     rows.append([B("🧹 נקה שנקנו", callback_data="clear:done"), B("🔄 רענן", callback_data="list")])
     return "\n".join(lines), KB(rows)
 
@@ -300,7 +343,7 @@ async def on_text(update: Update, ctx):
     its = [compute_offers(hh, i) for i in ids]
     if len(its) <= 4:
         for it in its:
-            await update.message.reply_text(item_card(it), parse_mode=ParseMode.HTML, reply_markup=item_kb(it))
+            await send_card(update.message, it)
     else:
         t, kb = list_view(hh)
         await update.message.reply_text(f"✅ נוספו {len(its)} פריטים\n\n" + t, parse_mode=ParseMode.HTML, reply_markup=kb)
@@ -316,6 +359,8 @@ async def on_button(update: Update, ctx):
     data = qry.data
     act, _, rest = data.partition(":")
     await qry.answer()
+    if act == "noop":
+        return
 
     if act in ("list", "clear") and rest != "hishook":
         if act == "clear":
@@ -332,7 +377,7 @@ async def on_button(update: Update, ctx):
     parts = rest.split(":")
     it = db.item(int(parts[0])) if parts and parts[0].isdigit() else None
     if not it or it["household_id"] != hh:
-        return await qry.edit_message_text("הפריט כבר לא קיים.")
+        return await edit(qry, "הפריט כבר לא קיים.")
 
     if act in ("done", "undo"):
         db.set_item(it["id"], status="done" if act == "done" else "open")
@@ -345,12 +390,12 @@ async def on_button(update: Update, ctx):
             t, kb = hishook_view(hh)
             return await qry.edit_message_text(t, parse_mode=ParseMode.HTML, reply_markup=kb,
                                                disable_web_page_preview=True)
-        return await qry.edit_message_text(f"🗑 {H(it['text'])} הוסר.", parse_mode=ParseMode.HTML)
+        return await edit(qry, f"🗑 {H(it['text'])} הוסר.")
     if act == "hs":
         db.set_item(it["id"], list="hishook")
         it = db.item(it["id"])
         await notify_others(ctx, hh, update.effective_user.id, f"💾 {H(it['text'])} נשמר לחישוק")
-        return await qry.edit_message_text(item_card(it), parse_mode=ParseMode.HTML, reply_markup=item_kb(it))
+        return await edit(qry, item_card(it), item_kb(it))
     if act == "alt":
         rows = []
         for s in ("hinam", "telem", "hishook"):
@@ -358,17 +403,23 @@ async def on_button(update: Update, ctx):
                 rows.append([B(f"{LABEL[s].split()[0]} · {ils(p['price'])} · {p['name']}"[:62],
                                callback_data=f"pick:{it['id']}:{s}:{i}")])
         rows.append([B("↩️ חזרה", callback_data=f"back:{it['id']}")])
-        return await qry.edit_message_text(f"בחרו את המוצר הנכון ל<b>{H(it['text'])}</b> (נזכור לפעם הבאה):",
-                                           parse_mode=ParseMode.HTML, reply_markup=KB(rows))
+        return await edit(qry, f"בחרו את המוצר הנכון ל<b>{H(it['text'])}</b> (נזכור לפעם הבאה):", KB(rows))
     if act == "pick":
         s, i = parts[1], int(parts[2])
         cands = m.candidates(it["text"], s, 3, strict=False)
         if i < len(cands):
             db.set_pref(hh, m.norm(it["text"]), s, cands[i]["key"])
         it = compute_offers(hh, it["id"])
-        return await qry.edit_message_text(item_card(it), parse_mode=ParseMode.HTML, reply_markup=item_kb(it))
+        img = item_image(it)
+        if qry.message and qry.message.photo and img:  # show the newly chosen product's photo
+            try:
+                return await qry.edit_message_media(
+                    InputMediaPhoto(img, caption=item_card(it), parse_mode=ParseMode.HTML), reply_markup=item_kb(it))
+            except Exception as e:
+                log.info("media edit failed: %s", e)
+        return await edit(qry, item_card(it), item_kb(it))
     if act == "back":
-        return await qry.edit_message_text(item_card(it), parse_mode=ParseMode.HTML, reply_markup=item_kb(it))
+        return await edit(qry, item_card(it), item_kb(it))
 
 
 async def post_init(app: Application):

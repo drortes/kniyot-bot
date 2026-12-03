@@ -30,7 +30,7 @@ SCHEMA = [
         PRIMARY KEY (household_id, query, source))""",
     """CREATE TABLE IF NOT EXISTS catalog (
         source TEXT, key TEXT, name TEXT, price REAL, unit_price REAL, unit TEXT,
-        url TEXT, PRIMARY KEY (source, key))""",
+        url TEXT, image TEXT, PRIMARY KEY (source, key))""",
     """CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)""",
     """CREATE TABLE IF NOT EXISTS groups (chat_id BIGINT PRIMARY KEY, title TEXT)""",
     """CREATE TABLE IF NOT EXISTS source_status (
@@ -42,6 +42,11 @@ def init():
     with engine.begin() as c:
         for s in SCHEMA:
             c.execute(text(s))
+    try:  # migration for databases created before product images existed
+        with engine.begin() as c:
+            c.execute(text("ALTER TABLE catalog ADD COLUMN image TEXT"))
+    except Exception:
+        pass
 
 
 def q(sql, **kw):
@@ -140,8 +145,9 @@ def replace_catalog(source, products):
     with engine.begin() as c:
         c.execute(text("DELETE FROM catalog WHERE source=:s"), {"s": source})
         if products:
-            c.execute(text("INSERT INTO catalog VALUES(:source,:key,:name,:price,:unit_price,:unit,:url)"),
-                      [dict(p, source=source) for p in products])
+            c.execute(text("INSERT INTO catalog(source, key, name, price, unit_price, unit, url, image) "
+                           "VALUES(:source,:key,:name,:price,:unit_price,:unit,:url,:image)"),
+                      [dict(p, source=source, image=p.get("image")) for p in products])
         c.execute(text("DELETE FROM source_status WHERE source=:s"), {"s": source})
         c.execute(text("INSERT INTO source_status VALUES(:s,:t,:n,NULL)"),
                   {"s": source, "t": time.time(), "n": len(products)})
@@ -195,4 +201,4 @@ def statuses():
 
 
 def catalog(source):
-    return q("SELECT key, name, price, unit_price, unit, url FROM catalog WHERE source=:s", s=source)
+    return q("SELECT key, name, price, unit_price, unit, url, image FROM catalog WHERE source=:s", s=source)
