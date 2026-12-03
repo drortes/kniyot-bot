@@ -87,8 +87,34 @@ def _tokens(s):
     return set(re.findall(r"[\w%]+", (s or "").lower()))
 
 
+_FINALS = str.maketrans("ךםןףץ", "כמנפצ")
+
+
+def _stem(w):
+    """-> (stem, plural?)  מלפפונים->(מלפפונ,True) מלפפון->(מלפפונ,False) עגבניה->(עגבני,False)"""
+    for suf, plural in (("ים", True), ("ות", True), ("י", True), ("ה", False)):
+        if len(w) - len(suf) >= 3 and w.endswith(suf):
+            return w[: -len(suf)].translate(_FINALS), plural
+    return w.translate(_FINALS), False
+
+
+def _word_match(w, t):
+    """same word, or singular/plural of each other (not just any shared root: חלבה != חלב)."""
+    if w == t:
+        return True
+    (sw, pw), (st, pt) = _stem(w), _stem(t)
+    return (pw or pt) and sw == st
+
+
 def _has(tokens, phrase):
-    """phrase words all present as whole words (Hebrew prefixes ה/ו/ב/ל/מ/ש allowed)."""
+    """phrase words all present as whole words (singular/plural and prefixes ה/ו/ב/ל/מ/ש allowed)."""
+    def ok(w):
+        return any(_word_match(w, t) or (len(t) > 3 and t[0] in "הובלמש" and _word_match(w, t[1:]))
+                   for t in tokens)
+    return all(ok(w) for w in _tokens(phrase))
+
+
+def _has_exact(tokens, phrase):
     def ok(w):
         return any(t == w or (len(t) == len(w) + 1 and t[0] in "הובלמש" and t[1:] == w) for t in tokens)
     return all(ok(w) for w in _tokens(phrase))
@@ -96,7 +122,7 @@ def _has(tokens, phrase):
 
 def _variant_hits(name, query):
     nt, qt = _tokens(name), _tokens(query)
-    return [v for v in VARIANTS if _has(nt, v) and not _has(qt, v)]
+    return [v for v in VARIANTS if _has_exact(nt, v) and not _has_exact(qt, v)]
 
 
 def candidates(query, source, limit=3, strict=True):
@@ -109,12 +135,22 @@ def candidates(query, source, limit=3, strict=True):
         for brand, generic in GENERIC.items():
             if norm(brand) in qn:
                 qn = qn.replace(norm(brand), norm(generic))
-    hits = process.extract(qn, names, scorer=fuzz.token_set_ratio, limit=80, score_cutoff=60)
-    head = qn.split()[0] if qn else ""
+    # every word the user wrote must really be in the product name (no "לבנה" -> "לאבנה");
+    # for a brand mapped to a generic name (HaHishook), the generic words count instead
+    mapped = source == "hishook" and any(norm(b) in raw for b in GENERIC)
+    required = [w for w in (qn if mapped else raw).split()[: (2 if mapped else 4)]
+                if len(w) > 1 and not w.isdigit()]
+    head = required[0] if required else ""
+    if required:
+        toks = _token_cache(source, names)
+        hits = [(None, fuzz.token_set_ratio(qn, names[i]), i) for i in range(len(names))
+                if _has(toks[i], " ".join(required))]
+    else:
+        hits = process.extract(qn, names, scorer=fuzz.token_set_ratio, limit=120, score_cutoff=45)
     ranked = []
     for _, score, idx in hits:
         n = names[idx]
-        if head and not _has(_tokens(n), head):  # the item word itself must appear
+        if required and not _has(_tokens(n), " ".join(required)):
             continue
         bad = _variant_hits(prods[idx]["name"], f"{query} {qn}")
         if bad and strict:
@@ -126,6 +162,17 @@ def candidates(query, source, limit=3, strict=True):
         ranked.append((score + bonus, prods[idx]))
     ranked.sort(key=lambda x: -x[0])
     return [p for _, p in ranked[:limit]]
+
+
+_tok_cache = {}
+
+
+def _token_cache(source, names):
+    c = _tok_cache.get(source)
+    if not c or c[0] is not names:
+        c = (names, [_tokens(n) for n in names])
+        _tok_cache[source] = c
+    return c[1]
 
 
 def best(hh, query, source):
