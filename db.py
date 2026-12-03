@@ -133,6 +133,10 @@ def set_pref(hh, query, source, key):
 
 # ---------- catalog ----------
 def replace_catalog(source, products):
+    uniq = {}
+    for p in products:  # store APIs sometimes repeat an item across pages / share a barcode
+        uniq.setdefault(p["key"], p)
+    products = list(uniq.values())
     with engine.begin() as c:
         c.execute(text("DELETE FROM catalog WHERE source=:s"), {"s": source})
         if products:
