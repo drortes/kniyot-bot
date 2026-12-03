@@ -3,6 +3,7 @@ services:
     name: kniyot-bot
     runtime: docker
     plan: free
+    region: frankfurt
     envVars:
       - key: BOT_TOKEN
         sync: false        # paste the bot token in the Render dashboard
