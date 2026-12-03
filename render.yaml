@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: kniyot-bot
+    runtime: docker
+    plan: free
+    envVars:
+      - key: BOT_TOKEN
+        sync: false        # paste the bot token in the Render dashboard
+      - key: DATABASE_URL
+        sync: false        # free Postgres (Neon / Supabase) so the list survives restarts
+      - key: TELEM_WOLT_SLUG
+        value: telem-market-kadima
+      - key: HINAM_BRANCH_ID
+        value: "92"
