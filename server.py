@@ -133,8 +133,12 @@ async def startup():
     await tg.initialize()
     await botapp.post_init(tg)
     if PUBLIC:
-        await tg.bot.set_webhook(PUBLIC + HOOK_PATH, secret_token=SECRET, drop_pending_updates=True,
-                                 allowed_updates=Update.ALL_TYPES)
+        # Render's free plan sleeps; the message that wakes it is waiting in Telegram's queue,
+        # so never drop pending updates, and only (re)register when the URL actually changed.
+        info = await tg.bot.get_webhook_info()
+        if info.url != PUBLIC + HOOK_PATH:
+            await tg.bot.set_webhook(PUBLIC + HOOK_PATH, secret_token=SECRET, drop_pending_updates=False,
+                                     allowed_updates=Update.ALL_TYPES)
     await tg.start()
 
 
