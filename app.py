@@ -125,31 +125,35 @@ async def send_card(message, it):
     return await message.reply_text(item_card(it), parse_mode=ParseMode.HTML, reply_markup=item_kb(it))
 
 
+SHORT = {"hinam": "חינם פלוס", "telem": "תלם", "hishook": "חישוק"}
+
+
 def item_card(it):
-    o = it["offers"]
-    qty = it["qty"]
-    lines = [f"{item_icon(it)[2]} <b>{H(it['text'])}</b>" + (f" ×{qty}" if qty > 1 else "")]
-    for s in ("hinam", "telem"):
-        lines.append(offer_line(s, o.get(s), qty))
-    a, b = o.get("hinam"), o.get("telem")
-    if a and b:
-        ca, cb = (m.comparable(a), m.comparable(b)) if (a.get("unit_price") and b.get("unit_price")) else (a["price"], b["price"])
-        if ca != cb:
-            cheap, exp = ("hinam", cb) if ca < cb else ("telem", ca)
-            pct = round(abs(ca - cb) / exp * 100)
-            lines.append(f"⚖️ {LABEL[cheap]} זול יותר ב-{pct}%")
-    h = o.get("hishook")
-    sav = m.hishook_saving(o)
-    if h:
-        tag = "🟢" if sav and sav > 0 else "⚪"
-        diff = (f" — זול ב-{sav}%" if sav and sav > 0 else f" — יקר ב-{-sav}%" if sav and sav < 0 else "")
-        lines.append(f"{tag} החישוק: <b>{ils(h['price'])}</b>"
-                     + (f" ({ils(h['unit_price'])}/{h['unit']})" if h.get("unit_price") else "")
-                     + f"{diff}\n   <i>{H(h['name'][:70])}</i>")
-    else:
-        lines.append("⚪ החישוק: אין מוצר מקביל")
+    """Short card: one line per store, ✅ on the cheapest, % more for the rest, winner's product name."""
+    o, qty = it["offers"], it["qty"]
+    found = {s: o[s] for s in ("hinam", "telem", "hishook") if o.get(s)}
+    # compare per 100g/ml when every store has it (different pack sizes), otherwise by price
+    per_unit = len(found) > 1 and all(p.get("unit_price") for p in found.values())
+    val = {s: (p["unit_price"] if per_unit else p["price"]) for s, p in found.items()}
+    best = min(val, key=val.get) if val else None
+    head = f"{item_icon(it)[2]} <b>{H(it['text'])}</b>" + (f" ×{qty}" if qty > 1 else "")
+    lines = [head]
+    for s in ("hinam", "telem", "hishook"):
+        p = found.get(s)
+        if not p:
+            lines.append(f"➖ {SHORT[s]}  —")
+            continue
+        price = ils(p["price"] * qty)
+        if s == best:
+            mark = "🟢" if s == "hishook" else "✅"
+            lines.append(f"{mark} {SHORT[s]}  <b>{price}</b>")
+        else:
+            pct = round((val[s] - val[best]) / val[best] * 100) if val[best] else 0
+            lines.append(f"▫️ {SHORT[s]}  {price}" + (f"  <i>+{pct}%</i>" if pct > 0 else ""))
+    if best:
+        lines.append(f"<i>{H(found[best]['name'][:45])}</i>")
     if it["list"] == "hishook":
-        lines.append("💾 שמור ברשימת החישוק")
+        lines.append("💾 ברשימת החישוק")
     return "\n".join(lines)
 
 
@@ -253,9 +257,9 @@ def list_view(hh):
         rows.append([B("── ✅ נקנו ──", callback_data="noop")])
     for it in done:
         rows.append([B(f"✅ {item_icon(it)[2]} {it['text']}"[:60], callback_data=f"undo:{it['id']}")])
-    lines.append("\n".join(
-        f"סה״כ ב{LABEL[s]}: <b>{ils(tot[s])}</b>" + (f" (חסרים {miss[s]})" if miss[s] else "") for s in tot))
-    lines.append("לחיצה על פריט מסמנת שנקנה · 🟢 = זול יותר בחישוק")
+    lines.append(" · ".join(
+        f"{SHORT[s]} <b>{ils(tot[s])}</b>" + (f" (חסרים {miss[s]})" if miss[s] else "") for s in tot))
+    lines.append("<i>לחיצה = נקנה · 🟢 זול יותר בחישוק</i>")
     rows.append([B("🧹 נקה שנקנו", callback_data="clear:done"), B("🔄 רענן", callback_data="list")])
     return "\n".join(lines), KB(rows)
 

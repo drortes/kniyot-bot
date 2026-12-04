@@ -4,6 +4,8 @@ import time
 
 from rapidfuzz import fuzz, process
 
+import icons
+
 import db
 
 _NIQQUD = re.compile(r"[֑-ׇ]")
@@ -79,7 +81,10 @@ VARIANTS = [
     "ללא לקטוז", "לקטוז", "דל", "לייט", "light", "0%", "1%", "אורגני", "מועשר", "בטעם", "קפה", "ממרח", "חטיף",
     "אבקת", "מרוכז", "מותסס", "עזים", "כבשים", "ללא גלוטן", "מלא", "כוסמין", "שיפון", "קרם", "רוטב",
     "מוקפא", "קפוא", "תרסיס", "עוגה", "עוגיות", "וופל", "ביסקוויט", "גלידה", "פודינג", "מעדן", "משקה",
-    "קציפה", "מארז", "קטן", "מיני", "חלבה", "סבון", "שמפו", "סכין", "מזון לחתולים", "מזון לכלבים",
+    "קציפה", "מארז", "מיני", "חלבה", "סבון", "שמפו", "סכין", "מזון לחתולים", "מזון לכלבים",
+    # processed forms of fresh produce
+    "במלח", "בחומץ", "חמוץ", "חמוצים", "כבוש", "כבושים", "שימורי", "מיץ", "קמח", "מיובש", "מיובשים",
+    "מחית", "רסק", "צ'יפס", "סלט", "מבושל", "מבושלת", "טבעוני", "טבעונית",
 ]
 
 
@@ -141,6 +146,7 @@ def candidates(query, source, limit=3, strict=True):
     required = [w for w in (qn if mapped else raw).split()[: (2 if mapped else 4)]
                 if len(w) > 1 and not w.isdigit()]
     head = required[0] if required else ""
+    produce = bool(required) and icons.classify(query)[0] == 0
     if required:
         toks = _token_cache(source, names)
         hits = [(None, fuzz.token_set_ratio(qn, names[i]), i) for i in range(len(names))
@@ -152,6 +158,10 @@ def candidates(query, source, limit=3, strict=True):
         n = names[idx]
         if required and not _has(_tokens(n), " ".join(required)):
             continue
+        if produce:  # fruit & veg: the item itself must lead the name ("קמח גזר", "אפונה וגזר" are not carrots)
+            lead = re.findall(r"[\w%]+", prods[idx]["name"].lower())[:2]
+            if not any(_word_match(required[0], t) for t in lead):
+                continue
         bad = _variant_hits(prods[idx]["name"], f"{query} {qn}")
         if bad and strict:
             continue
