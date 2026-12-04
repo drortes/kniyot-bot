@@ -128,8 +128,8 @@ async def send_card(message, it):
 SHORT = {"hinam": "חינם פלוס", "telem": "תלם", "hishook": "חישוק"}
 
 
-def pack_info(p):
-    """' · 80 ג׳ · ₪7.38/100ג׳' — pack size and price per 100 g/ml, when known."""
+def pack_info(p, per_kg=False):
+    """' · 80 ג׳ · ₪7.38/100ג׳' — pack size and price per 100 g/ml (per kg for fruit & veg), when known."""
     parts = []
     size = sources.parse_size(p.get("name", ""))
     if size:
@@ -139,8 +139,11 @@ def pack_info(p):
         else:
             parts.append(f"{amt / 1000:g} ל׳" if amt >= 1000 else f"{amt:g} מ״ל")
     if p.get("unit_price"):
-        unit = "ג׳" if "גרם" in (p.get("unit") or "") else "מ״ל"
-        parts.append(f"{ils(p['unit_price'])}/100{unit}")
+        grams = "גרם" in (p.get("unit") or "")
+        if per_kg:
+            parts.append(f"{ils(p['unit_price'] * 10)}/{'ק״ג' if grams else 'ליטר'}")
+        else:
+            parts.append(f"{ils(p['unit_price'])}/100{'ג׳' if grams else 'מ״ל'}")
     return "".join(f" · {x}" for x in parts)
 
 
@@ -152,6 +155,7 @@ def item_card(it):
     per_unit = len(found) > 1 and all(p.get("unit_price") for p in found.values())
     val = {s: (p["unit_price"] if per_unit else p["price"]) for s, p in found.items()}
     best = min(val, key=val.get) if val else None
+    produce = item_icon(it)[0] == 0  # fruit & veg: compare per kilo
     head = f"{item_icon(it)[2]} <b>{H(it['text'])}</b>" + (f" ×{qty}" if qty > 1 else "")
     lines = [head]
     for s in ("hinam", "telem", "hishook"):
@@ -160,7 +164,7 @@ def item_card(it):
             lines.append(f"➖ {SHORT[s]}  —")
             continue
         price = ils(p["price"] * qty)
-        info = f"<i>{pack_info(p)}</i>"
+        info = f"<i>{pack_info(p, per_kg=produce)}</i>"
         if s == best:
             mark = "🟢" if s == "hishook" else "✅"
             lines.append(f"{mark} {SHORT[s]}  <b>{price}</b>{info}")
