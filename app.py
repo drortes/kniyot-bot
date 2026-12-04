@@ -159,8 +159,8 @@ def item_card(it):
 
 def item_kb(it):
     row = []
-    if it["offers"].get("hishook") and it["list"] != "hishook":
-        row.append(B("💾 שמור לחישוק", callback_data=f"hs:{it['id']}"))
+    if it["list"] != "hishook":  # always available: with a matched product or as a search link
+        row.append(B("💾 לחישוק", callback_data=f"hs:{it['id']}"))
     row.append(B("🔁 מוצר אחר", callback_data=f"alt:{it['id']}"))
     row.append(B("🗑", callback_data=f"del:{it['id']}"))
     return KB([row])
@@ -269,26 +269,34 @@ async def list_cmd(update: Update, ctx):
     await update.message.reply_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
+def hishook_search_url(text):
+    from urllib.parse import quote
+    base = os.environ.get("HISHOOK_URL", "https://hahishook.com")
+    return f"{base}/?s={quote(text)}&post_type=product"
+
+
 def hishook_view(hh):
     its = db.items(hh, lst="hishook")
     if not its:
-        return "רשימת החישוק ריקה. ליד כל מוצר יש כפתור 💾 שמור לחישוק.", None
+        return "רשימת החישוק ריקה. ליד כל מוצר יש כפתור 💾 לחישוק.", None
     total, saved, lines, rows = 0.0, 0.0, ["💾 <b>להזמנה מהחישוק</b>", ""], []
     for it in its:
+        emoji = item_icon(it)[2]
         h = it["offers"].get("hishook")
-        if not h:
-            continue
-        cost = h["price"] * it["qty"]
-        total += cost
-        stores = [it["offers"][s]["price"] for s in ("hinam", "telem") if it["offers"].get(s)]
-        if stores:
-            saved += max(0.0, min(stores) * it["qty"] - cost)
-        link = f'<a href="{H(h["url"])}">{H(h["name"][:55])}</a>' if h.get("url") else H(h["name"][:55])
-        lines.append(f"• {link} ×{it['qty']} – {ils(cost)}")
+        if h:
+            cost = h["price"] * it["qty"]
+            total += cost
+            stores = [it["offers"][s]["price"] for s in ("hinam", "telem") if it["offers"].get(s)]
+            if stores:
+                saved += max(0.0, min(stores) * it["qty"] - cost)
+            link = f'<a href="{H(h["url"])}">{H(h["name"][:40])}</a>' if h.get("url") else H(h["name"][:40])
+            lines.append(f"{emoji} {link} ×{it['qty']} · {ils(cost)}")
+        else:  # no matched product: keep it on the list with a search link
+            lines.append(f'{emoji} {H(it["text"])} ×{it["qty"]} · <a href="{H(hishook_search_url(it["text"]))}">חיפוש בחישוק</a>')
         rows.append([B(f"🗑 {it['text']}"[:60], callback_data=f"del:{it['id']}")])
-    lines += ["", f"סה״כ: <b>{ils(total)}</b>" + (f" · חיסכון משוער {ils(saved)}" if saved else "")]
+    lines += ["", f"סה״כ <b>{ils(total)}</b>" + (f" · חיסכון ~{ils(saved)}" if saved else "")]
     rows.append([B("🛍 פתח את החישוק", url=os.environ.get("HISHOOK_URL", "https://hahishook.com"))])
-    rows.append([B("🧹 הזמנתי – נקה רשימה", callback_data="clear:hishook")])
+    rows.append([B("🧹 הזמנתי – נקה", callback_data="clear:hishook")])
     return "\n".join(lines), KB(rows)
 
 
