@@ -128,6 +128,22 @@ async def send_card(message, it):
 SHORT = {"hinam": "חינם פלוס", "telem": "תלם", "hishook": "חישוק"}
 
 
+def pack_info(p):
+    """' · 80 ג׳ · ₪7.38/100ג׳' — pack size and price per 100 g/ml, when known."""
+    parts = []
+    size = sources.parse_size(p.get("name", ""))
+    if size:
+        amt, kind = size
+        if kind == "g":
+            parts.append(f"{amt / 1000:g} ק״ג" if amt >= 1000 else f"{amt:g} ג׳")
+        else:
+            parts.append(f"{amt / 1000:g} ל׳" if amt >= 1000 else f"{amt:g} מ״ל")
+    if p.get("unit_price"):
+        unit = "ג׳" if "גרם" in (p.get("unit") or "") else "מ״ל"
+        parts.append(f"{ils(p['unit_price'])}/100{unit}")
+    return "".join(f" · {x}" for x in parts)
+
+
 def item_card(it):
     """Short card: one line per store, ✅ on the cheapest, % more for the rest, winner's product name."""
     o, qty = it["offers"], it["qty"]
@@ -144,12 +160,13 @@ def item_card(it):
             lines.append(f"➖ {SHORT[s]}  —")
             continue
         price = ils(p["price"] * qty)
+        info = f"<i>{pack_info(p)}</i>"
         if s == best:
             mark = "🟢" if s == "hishook" else "✅"
-            lines.append(f"{mark} {SHORT[s]}  <b>{price}</b>")
+            lines.append(f"{mark} {SHORT[s]}  <b>{price}</b>{info}")
         else:
             pct = round((val[s] - val[best]) / val[best] * 100) if val[best] else 0
-            lines.append(f"▫️ {SHORT[s]}  {price}" + (f"  <i>+{pct}%</i>" if pct > 0 else ""))
+            lines.append(f"▫️ {SHORT[s]}  {price}{info}" + (f"  +{pct}%" if pct > 0 else ""))
     if best:
         lines.append(f"<i>{H(found[best]['name'][:45])}</i>")
     if it["list"] == "hishook":
