@@ -3,6 +3,7 @@
 HaHishook sits behind a Cloudflare browser check, so the catalog is read in the owner's own
 Chrome (as a normal visitor) and handed to /sync-receive via postMessage; that page posts it to
 /import/hishook with the import key the owner stored once by opening the /synclink link."""
+import asyncio
 import contextlib
 import json
 import logging
@@ -140,6 +141,20 @@ async def startup():
             await tg.bot.set_webhook(PUBLIC + HOOK_PATH, secret_token=SECRET, drop_pending_updates=False,
                                      allowed_updates=Update.ALL_TYPES)
     await tg.start()
+    if PUBLIC and os.environ.get("KEEP_AWAKE", "1") == "1":
+        asyncio.create_task(keep_awake())
+
+
+async def keep_awake():
+    """Ping our own public URL every 10 minutes so the first /list doesn't wait ~20-50s for a cold start."""
+    import httpx
+    async with httpx.AsyncClient(timeout=20) as c:
+        while True:
+            await asyncio.sleep(600)
+            try:
+                await c.get(PUBLIC + "/health")
+            except Exception as e:
+                log.info("keep-awake ping failed: %s", e)
 
 
 async def shutdown():

@@ -225,21 +225,22 @@ async def join_cmd(update: Update, ctx):
 
 
 def list_view(hh):
-    its = db.items(hh)
-    done = db.items(hh, status="done")
-    if not its and not done:
-        return "הרשימה ריקה 🎉 שלחו הודעה כדי להוסיף פריטים.", None
-    tot = {"hinam": 0.0, "telem": 0.0}
-    miss = {"hinam": 0, "telem": 0}
-    lines = ["📝 <b>רשימת הקניות</b>"]
-    rows = []
-    its = sorted(its, key=lambda it: (item_icon(it)[0], it["id"]))
-    last_dept = None
+    """Grouped, coloured list in the message text; one row of buttons per item:
+    tap the item = bought (disappears, undo available), 💾 = move to the HaHishook list."""
+    its = sorted(db.items(hh), key=lambda it: (item_icon(it)[0], it["id"]))
+    last = db.get_setting(f"last_bought:{hh}")
+    undo = db.item(int(last)) if last and last.isdigit() else None
+    if undo and (undo["household_id"] != hh or undo["status"] != "done"):
+        undo = None
+    if not its:
+        kb = KB([[B(f"↩️ החזר: {undo['text']}"[:40], callback_data=f"undo:{undo['id']}")]]) if undo else None
+        return "🎉 הרשימה ריקה. שלחו הודעה כדי להוסיף פריטים.", kb
+    tot, miss = {"hinam": 0.0, "telem": 0.0}, {"hinam": 0, "telem": 0}
+    body, rows, last_dept = [], [], None
     for it in its:
         order, dept, emoji = item_icon(it)
         if dept != last_dept:
-            rows.append([B(f"── {icons.DEPARTMENTS[order][1] if order < len(icons.DEPARTMENTS) else icons.OTHER[1]} {dept} ──",
-                           callback_data="noop")])
+            body.append(f"\n{icons.color(order)} <b>{dept}</b>")
             last_dept = dept
         o = it["offers"]
         prices = {s: o[s]["price"] * it["qty"] for s in tot if o.get(s)}
@@ -249,24 +250,26 @@ def list_view(hh):
             else:
                 miss[s] += 1
         cheapest = min(prices, key=prices.get) if prices else None
+        where = f" · {SHORT[cheapest]} {ils(prices[cheapest])}" if cheapest else ""
         hs = " 🟢" if (m.hishook_saving(o) or 0) > 0 else ""
-        where = f" · {LABEL[cheapest].split()[0]} {ils(prices[cheapest])}" if cheapest else ""
-        label = f"⬜ {emoji} {it['text']}" + (f" ×{it['qty']}" if it['qty'] > 1 else "") + where + hs
-        rows.append([B(label[:60], callback_data=f"done:{it['id']}")])
-    if done:
-        rows.append([B("── ✅ נקנו ──", callback_data="noop")])
-    for it in done:
-        rows.append([B(f"✅ {item_icon(it)[2]} {it['text']}"[:60], callback_data=f"undo:{it['id']}")])
-    lines.append(" · ".join(
-        f"{SHORT[s]} <b>{ils(tot[s])}</b>" + (f" (חסרים {miss[s]})" if miss[s] else "") for s in tot))
-    lines.append("<i>לחיצה = נקנה · 🟢 זול יותר בחישוק</i>")
-    rows.append([B("🧹 נקה שנקנו", callback_data="clear:done"), B("🔄 רענן", callback_data="list")])
-    return "\n".join(lines), KB(rows)
+        qty = f" ×{it['qty']}" if it["qty"] > 1 else ""
+        body.append(f"{emoji} {H(it['text'])}{qty}<i>{where}</i>{hs}")
+        rows.append([B(f"{emoji} {it['text']}{qty}"[:40], callback_data=f"buy:{it['id']}"),
+                     B("💾", callback_data=f"hsl:{it['id']}")])
+    head = [f"📝 <b>רשימת קניות</b> · {len(its)} פריטים",
+            " · ".join(f"{SHORT[s]} <b>{ils(tot[s])}</b>" + (f" (חסר {miss[s]})" if miss[s] else "") for s in tot)]
+    foot = ["", "<i>לחיצה על מוצר = נקנה · 💾 = לחישוק · 🟢 זול יותר בחישוק</i>"]
+    nav = [B("🔄 רענן", callback_data="list")]
+    if undo:
+        nav.insert(0, B(f"↩️ החזר: {undo['text']}"[:30], callback_data=f"undo:{undo['id']}"))
+    rows.append(nav)
+    return "\n".join(head + body + foot), KB(rows)
 
 
 async def list_cmd(update: Update, ctx):
+    msg = await update.message.reply_text("⏳ טוען את הרשימה…")
     t, kb = list_view(hh_of(update))
-    await update.message.reply_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
+    await msg.edit_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
 def hishook_search_url(text):
@@ -370,16 +373,26 @@ async def on_button(update: Update, ctx):
     hh = hh_of(update)
     data = qry.data
     act, _, rest = data.partition(":")
-    await qry.answer()
+    if act not in ("buy", "hsl", "list"):
+        await qry.answer()
     if act == "noop":
         return
 
     if act in ("list", "clear") and rest != "hishook":
         if act == "clear":
+            await qry.answer()
             db.clear(hh, "main", "done")
-        else:  # refresh: re-match every open item against the latest catalogs and rules
-            for it in db.items(hh):
+        else:  # refresh: re-match every open item, showing progress
+            await qry.answer("🔄 מעדכן מחירים…")
+            its = db.items(hh)
+            step = max(1, len(its) // 4)
+            for n, it in enumerate(its, 1):
                 compute_offers(hh, it["id"])
+                if n % step == 0 and n < len(its):
+                    try:
+                        await qry.edit_message_text(f"🔄 מעדכן מחירים… {round(n / len(its) * 100)}%")
+                    except Exception:
+                        pass
         t, kb = list_view(hh)
         return await qry.edit_message_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
     if act == "clear" and rest == "hishook":
@@ -389,10 +402,26 @@ async def on_button(update: Update, ctx):
     parts = rest.split(":")
     it = db.item(int(parts[0])) if parts and parts[0].isdigit() else None
     if not it or it["household_id"] != hh:
+        if act in ("buy", "hsl"):
+            await qry.answer("הפריט כבר לא ברשימה")
+            t, kb = list_view(hh)
+            return await qry.edit_message_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
         return await edit(qry, "הפריט כבר לא קיים.")
 
-    if act in ("done", "undo"):
-        db.set_item(it["id"], status="done" if act == "done" else "open")
+    if act in ("buy", "done"):  # one tap: bought -> gone from the list, undo button appears
+        db.set_item(it["id"], status="done")
+        db.set_setting(f"last_bought:{hh}", it["id"])
+        await qry.answer(f"✅ {it['text']} נקנה")
+        t, kb = list_view(hh)
+        return await qry.edit_message_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
+    if act == "undo":
+        db.set_item(it["id"], status="open")
+        db.set_setting(f"last_bought:{hh}", "")
+        t, kb = list_view(hh)
+        return await qry.edit_message_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
+    if act == "hsl":  # from the list: move to the HaHishook list in one tap
+        db.set_item(it["id"], list="hishook")
+        await qry.answer(f"💾 {it['text']} עבר לרשימת החישוק")
         t, kb = list_view(hh)
         return await qry.edit_message_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
     if act == "del":
