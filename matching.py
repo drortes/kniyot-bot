@@ -88,8 +88,11 @@ VARIANTS = [
 ]
 
 
+_SYN = {"נטול": "ללא", "נטולת": "ללא", "נטולי": "ללא", "בלי": "ללא"}
+
+
 def _tokens(s):
-    return set(re.findall(r"[\w%]+", (s or "").lower()))
+    return {_SYN.get(t, t) for t in re.findall(r"[\w%]+", (s or "").lower())}
 
 
 _FINALS = str.maketrans("ךםןףץ", "כמנפצ")
@@ -127,7 +130,7 @@ def _has_exact(tokens, phrase):
 
 def _variant_hits(name, query):
     nt, qt = _tokens(name), _tokens(query)
-    return [v for v in VARIANTS if _has_exact(nt, v) and not _has_exact(qt, v)]
+    return [v for v in VARIANTS if _has_exact(nt, v) and not _has(qt, v)]
 
 
 def candidates(query, source, limit=3, strict=True):
@@ -135,6 +138,10 @@ def candidates(query, source, limit=3, strict=True):
     if not prods:
         return []
     raw = norm(query)
+    # "X לא Y" = X without Y ("שקדים לא קלויים"); "ללא Y" stays a product attribute ("ללא סוכר")
+    banned = [_stem(w)[0] for w in re.findall(r"(?:^| )לא (\S+)", raw)]
+    raw = re.sub(r"(?:^| )לא \S+", " ", raw).strip() or raw
+    query = raw if banned else query
     qn = norm(DEFAULTS.get(raw) or DEFAULTS.get(raw.rstrip("ים")) or query)
     if source == "hishook":
         for brand, generic in GENERIC.items():
@@ -162,12 +169,17 @@ def candidates(query, source, limit=3, strict=True):
             lead = re.findall(r"[\w%]+", prods[idx]["name"].lower())[:2]
             if not any(_word_match(required[0], t) for t in lead):
                 continue
+        if banned and any(t.translate(_FINALS).startswith(b) or t[1:].translate(_FINALS).startswith(b)
+                          for t in _tokens(n) for b in banned):
+            continue
         bad = _variant_hits(prods[idx]["name"], f"{query} {qn}")
         if bad and strict:
             continue
         bonus = fuzz.token_set_ratio(qn, n) / 4 - 25 * len(bad)  # variants last when shown at all
         if n.startswith(head):
             bonus += 15
+        if banned and "טבעי" in n:  # "not roasted/salted..." -> the natural one
+            bonus += 10
         bonus -= min(len(n) - len(qn), 60) / 5  # prefer plain, short names
         ranked.append((score + bonus, prods[idx]))
     ranked.sort(key=lambda x: -x[0])
