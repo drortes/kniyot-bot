@@ -23,6 +23,19 @@ const BOT = 'https://kniyot-bot.onrender.com';
           short_description: (p.short_description || '').replace(/<[^>]+>/g, ' ').slice(0, 160)
         });
       }
+    } else if (location.host === 'www.maxstock.co.il') {
+      // only food, cleaning, laundry, paper, disposables and toiletries (the rest is home goods)
+      const cats = '4036,1645,1652,1739,1786,2756,1785,1778,1762,2470,3360,4125,4145,2072,2761,2763';
+      for (let page = 1; page < 40; page++) {
+        const d = await json(`/wp-json/wc/store/v1/products?per_page=100&page=${page}&category=${cats}`);
+        if (!d.length) break;
+        for (const p of d) products.push({
+          id: p.id, name: p.name, permalink: p.permalink, is_in_stock: p.is_in_stock,
+          images: (p.images || []).slice(0, 1).map(i => ({ thumbnail: i.thumbnail })),
+          prices: { price: p.prices.price, currency_minor_unit: p.prices.currency_minor_unit },
+          short_description: (p.short_description || '').replace(/<[^>]+>/g, ' ').slice(0, 160)
+        });
+      }
     } else if (location.host === 'www.hinam-plus.com') {
       const branch = 92; // תנובות
       const f = encodeURIComponent(JSON.stringify({ must: { exists: ['family.id', 'branch.regularPrice'], term: { 'branch.isActive': true, 'branch.isVisible': true } }, mustNot: { term: { 'branch.regularPrice': 0, 'branch.isOutOfStock': true } } }));

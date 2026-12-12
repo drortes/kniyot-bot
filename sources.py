@@ -16,6 +16,7 @@ UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
 
 SOURCES = {
     "hishook": "החישוק",
+    "max": "מקס סטוק",
     "hinam": os.environ.get("HINAM_LABEL", "חינם פלוס תנובות"),
     "telem": os.environ.get("TELEM_LABEL", "תלם מרקט קדימה"),
 }
@@ -38,6 +39,19 @@ def parse_size(name):
     if u.startswith("ליטר") or u in ("ל'", "ל"):
         return n * 1000, "ml"
     return n, "ml"
+
+
+_COUNT = re.compile(r"(\d+)\s*(גלילים|גליל|יחידות|יח'|יח\b|יחי|זוגות|שקיות|כביסות)")
+
+
+def parse_count(name):
+    """'נייר טואלט 32 גלילים' -> (32, 'גלילים'); counts of rolls / units / bags in a pack."""
+    m = _COUNT.search(name or "")
+    if not m or int(m.group(1)) < 2:
+        return None
+    word = m.group(2)
+    word = {"גליל": "גלילים", "יח'": "יח׳", "יח": "יח׳", "יחי": "יח׳", "יחידות": "יח׳"}.get(word, word)
+    return int(m.group(1)), word
 
 
 def with_unit_price(p):
@@ -246,9 +260,11 @@ async def fetch_hinam(client):
 
 
 # sources that the server can't reach (Cloudflare) and that arrive via the Chrome sync instead
-BROWSER_SYNCED = [x for x in os.environ.get("BROWSER_SYNCED", "hishook,hinam").split(",") if x]
-PARSERS = {"hishook": lambda items: parse_hishook(items), "hinam": lambda items: parse_hinam(items)}
-MIN_PRODUCTS = {"hishook": 100, "hinam": 1000}
+BROWSER_SYNCED = [x for x in os.environ.get("BROWSER_SYNCED", "hishook,hinam,max").split(",") if x]
+# Max Stock is WooCommerce too, so its products parse exactly like HaHishook's
+PARSERS = {"hishook": lambda items: parse_hishook(items), "hinam": lambda items: parse_hinam(items),
+           "max": lambda items: parse_hishook(items)}
+MIN_PRODUCTS = {"hishook": 100, "hinam": 1000, "max": 200}
 
 
 async def refresh(which=None):

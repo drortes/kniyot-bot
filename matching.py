@@ -81,7 +81,7 @@ VARIANTS = [
     "ללא לקטוז", "לקטוז", "דל", "לייט", "light", "0%", "1%", "אורגני", "מועשר", "בטעם", "קפה", "ממרח", "חטיף",
     "אבקת", "מרוכז", "מותסס", "עזים", "כבשים", "ללא גלוטן", "מלא", "כוסמין", "שיפון", "קרם", "רוטב",
     "מוקפא", "קפוא", "תרסיס", "עוגה", "עוגיות", "וופל", "ביסקוויט", "גלידה", "פודינג", "מעדן", "משקה",
-    "קציפה", "מארז", "מיני", "חלבה", "סבון", "שמפו", "סכין", "מזון לחתולים", "מזון לכלבים",
+    "קציפה", "מיני", "חלבה", "סבון", "שמפו", "סכין", "מזון לחתולים", "מזון לכלבים",
     # processed forms of fresh produce
     "במלח", "בחומץ", "חמוץ", "חמוצים", "כבוש", "כבושים", "שימורי", "מיץ", "קמח", "מיובש", "מיובשים",
     "מחית", "רסק", "צ'יפס", "סלט", "מבושל", "מבושלת", "טבעוני", "טבעונית",
@@ -210,7 +210,7 @@ def best(hh, query, source):
 
 
 def offers_for(hh, query):
-    return {s: best(hh, query, s) for s in ("hinam", "telem", "hishook")}
+    return {s: best(hh, query, s) for s in ("hinam", "telem", "hishook", "max")}
 
 
 def comparable(p):
@@ -218,9 +218,9 @@ def comparable(p):
     return p["unit_price"] if p.get("unit_price") else p["price"]
 
 
-def hishook_saving(offers):
-    """% saved buying at HaHishook vs. the cheaper of the regular stores, or None."""
-    h = offers.get("hishook")
+def alt_saving(offers, src="hishook"):
+    """% saved buying at an alternative store (HaHishook / Max Stock) vs. the cheaper regular store, or None."""
+    h = offers.get(src)
     stores = [offers[s] for s in ("hinam", "telem") if offers.get(s)]
     if not h or not stores:
         return None
@@ -228,3 +228,7 @@ def hishook_saving(offers):
     key = (lambda p: p["unit_price"]) if both_unit else (lambda p: p["price"])
     ref = min(key(s) for s in stores)
     return round((ref - key(h)) / ref * 100) if ref else None
+
+
+def hishook_saving(offers):
+    return alt_saving(offers, "hishook")

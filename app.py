@@ -94,13 +94,13 @@ def offer_line(src, p, qty):
 
 def item_icon(it):
     o = it["offers"]
-    main = o.get("hinam") or o.get("telem") or o.get("hishook") or {}
+    main = o.get("hinam") or o.get("telem") or o.get("max") or o.get("hishook") or {}
     return icons.classify(it["text"], main.get("name", ""))
 
 
 def item_image(it):
     o = it["offers"]
-    for s in ("hinam", "telem", "hishook"):  # store CDNs first; HaHishook's site sits behind Cloudflare
+    for s in ("hinam", "telem", "max", "hishook"):  # store CDNs first; HaHishook's site sits behind Cloudflare
         if o.get(s) and o[s].get("image"):
             return o[s]["image"]
     return None
@@ -125,7 +125,12 @@ async def send_card(message, it):
     return await message.reply_text(item_card(it), parse_mode=ParseMode.HTML, reply_markup=item_kb(it))
 
 
-SHORT = {"hinam": "חינם פלוס", "telem": "תלם", "hishook": "חישוק"}
+SHORT = {"hinam": "חינם פלוס", "telem": "תלם", "hishook": "חישוק", "max": "מקס"}
+STORES = ("hinam", "telem", "hishook", "max")
+ALT = ("hishook", "max")  # alternative stores, each with its own "save for later" list
+ALT_SITE = {"hishook": os.environ.get("HISHOOK_URL", "https://hahishook.com"),
+            "max": os.environ.get("MAX_URL", "https://www.maxstock.co.il")}
+ALT_MARK = {"hishook": "🟢", "max": "🟠"}  # "cheaper here" marks in the list
 
 
 def pack_info(p, per_kg=False):
@@ -138,6 +143,9 @@ def pack_info(p, per_kg=False):
             parts.append(f"{amt / 1000:g} ק״ג" if amt >= 1000 else f"{amt:g} ג׳")
         else:
             parts.append(f"{amt / 1000:g} ל׳" if amt >= 1000 else f"{amt:g} מ״ל")
+    count = sources.parse_count(p.get("name", "")) if not size else None
+    if count:
+        parts.append(f"{count[0]} {count[1]} · {ils(p['price'] / count[0])}/יח׳")
     if p.get("unit_price"):
         grams = "גרם" in (p.get("unit") or "")
         if per_kg:
@@ -150,15 +158,19 @@ def pack_info(p, per_kg=False):
 def item_card(it):
     """Short card: one line per store, ✅ on the cheapest, % more for the rest, winner's product name."""
     o, qty = it["offers"], it["qty"]
-    found = {s: o[s] for s in ("hinam", "telem", "hishook") if o.get(s)}
+    found = {s: o[s] for s in STORES if o.get(s)}
     # compare per 100g/ml when every store has it (different pack sizes), otherwise by price
     per_unit = len(found) > 1 and all(p.get("unit_price") for p in found.values())
-    val = {s: (p["unit_price"] if per_unit else p["price"]) for s, p in found.items()}
+    counts = {s: sources.parse_count(p["name"]) for s, p in found.items()}
+    per_count = (not per_unit and len(found) > 1 and all(counts.values())
+                 and len({c[1] for c in counts.values()}) == 1)  # e.g. all priced per roll
+    val = {s: (p["unit_price"] if per_unit else p["price"] / counts[s][0] if per_count else p["price"])
+           for s, p in found.items()}
     best = min(val, key=val.get) if val else None
     produce = item_icon(it)[0] == 0  # fruit & veg: compare per kilo
     head = f"{item_icon(it)[2]} <b>{H(it['text'])}</b>" + (f" ×{qty}" if qty > 1 else "")
     lines = [head]
-    for s in ("hinam", "telem", "hishook"):
+    for s in STORES:
         p = found.get(s)
         if not p:
             lines.append(f"➖ {SHORT[s]}  —")
@@ -166,22 +178,23 @@ def item_card(it):
         price = ils(p["price"] * qty)
         info = f"<i>{pack_info(p, per_kg=produce)}</i>"
         if s == best:
-            mark = "🟢" if s == "hishook" else "✅"
+            mark = ALT_MARK[s] if s in ALT else "✅"
             lines.append(f"{mark} {SHORT[s]}  <b>{price}</b>{info}")
         else:
             pct = round((val[s] - val[best]) / val[best] * 100) if val[best] else 0
             lines.append(f"▫️ {SHORT[s]}  {price}{info}" + (f"  +{pct}%" if pct > 0 else ""))
     if best:
         lines.append(f"<i>{H(found[best]['name'][:45])}</i>")
-    if it["list"] == "hishook":
-        lines.append("💾 ברשימת החישוק")
+    if it["list"] in ALT:
+        lines.append(f"💾 ברשימת {SHORT[it['list']]}")
     return "\n".join(lines)
 
 
 def item_kb(it):
     row = []
-    if it["list"] != "hishook":  # always available: with a matched product or as a search link
-        row.append(B("💾 לחישוק", callback_data=f"hs:{it['id']}"))
+    if it["list"] not in ALT:  # always available: with a matched product or as a search link
+        row.append(B("💾 חישוק", callback_data=f"hs:{it['id']}"))
+        row.append(B("💾 מקס", callback_data=f"mx:{it['id']}"))
     row.append(B("🔁 מוצר אחר", callback_data=f"alt:{it['id']}"))
     row.append(B("🗑", callback_data=f"del:{it['id']}"))
     return KB([row])
@@ -213,6 +226,7 @@ HELP = (
     f"{LABEL['hinam']} · {LABEL['telem']} · החישוק\n\n"
     "/list – הרשימה (לחיצה על פריט = נקנה)\n"
     "/hishook – מה ששמרנו להזמנה מהחישוק\n"
+    "/max – מה ששמרנו לקנייה במקס סטוק\n"
     "/invite – קוד הצטרפות לבן/בת הזוג\n"
     "/sources – מצב מקורות המחירים\n"
     "/synclink – קישור חד-פעמי לסנכרון החישוק מ-Chrome\n"
@@ -272,14 +286,15 @@ def list_view(hh):
                 miss[s] += 1
         cheapest = min(prices, key=prices.get) if prices else None
         where = f" · {SHORT[cheapest]} {ils(prices[cheapest])}" if cheapest else ""
-        hs = " 🟢" if (m.hishook_saving(o) or 0) > 0 else ""
+        hs = "".join(f" {ALT_MARK[a]}" for a in ALT if (m.alt_saving(o, a) or 0) > 0)
         qty = f" ×{it['qty']}" if it["qty"] > 1 else ""
         body.append(f"{emoji} {H(it['text'])}{qty}<i>{where}</i>{hs}")
         rows.append([B(f"{emoji} {it['text']}{qty}"[:40], callback_data=f"buy:{it['id']}"),
-                     B("💾", callback_data=f"hsl:{it['id']}")])
+                     B("💾חישוק", callback_data=f"hsl:{it['id']}"),
+                     B("💾מקס", callback_data=f"mxl:{it['id']}")])
     head = [f"📝 <b>רשימת קניות</b> · {len(its)} פריטים",
             " · ".join(f"{SHORT[s]} <b>{ils(tot[s])}</b>" + (f" (חסר {miss[s]})" if miss[s] else "") for s in tot)]
-    foot = ["", "<i>לחיצה על מוצר = נקנה · 💾 = לחישוק · 🟢 זול יותר בחישוק</i>"]
+    foot = ["", "<i>לחיצה על מוצר = נקנה · 💾 = לרשימת חישוק/מקס · 🟢 זול בחישוק · 🟠 זול במקס</i>"]
     nav = [B("🔄 רענן", callback_data="list")]
     if undo:
         nav.insert(0, B(f"↩️ החזר: {undo['text']}"[:30], callback_data=f"undo:{undo['id']}"))
@@ -293,20 +308,21 @@ async def list_cmd(update: Update, ctx):
     await msg.edit_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
-def hishook_search_url(text):
+def alt_search_url(store, text):
     from urllib.parse import quote
-    base = os.environ.get("HISHOOK_URL", "https://hahishook.com")
-    return f"{base}/?s={quote(text)}&post_type=product"
+    return f"{ALT_SITE[store]}/?s={quote(text)}&post_type=product"
 
 
-def hishook_view(hh):
-    its = db.items(hh, lst="hishook")
+def alt_view(hh, store="hishook"):
+    name = SHORT[store]
+    its = db.items(hh, lst=store)
     if not its:
-        return "רשימת החישוק ריקה. ליד כל מוצר יש כפתור 💾 לחישוק.", None
-    total, saved, lines, rows = 0.0, 0.0, ["💾 <b>להזמנה מהחישוק</b>", ""], []
+        return f"רשימת {name} ריקה. ליד כל מוצר יש כפתור 💾 {name}.", None
+    total, saved, rows = 0.0, 0.0, []
+    lines = [f"💾 <b>לקנייה ב{'חישוק' if store == 'hishook' else 'מקס סטוק'}</b>", ""]
     for it in its:
         emoji = item_icon(it)[2]
-        h = it["offers"].get("hishook")
+        h = it["offers"].get(store)
         if h:
             cost = h["price"] * it["qty"]
             total += cost
@@ -316,12 +332,23 @@ def hishook_view(hh):
             link = f'<a href="{H(h["url"])}">{H(h["name"][:40])}</a>' if h.get("url") else H(h["name"][:40])
             lines.append(f"{emoji} {link} ×{it['qty']} · {ils(cost)}")
         else:  # no matched product: keep it on the list with a search link
-            lines.append(f'{emoji} {H(it["text"])} ×{it["qty"]} · <a href="{H(hishook_search_url(it["text"]))}">חיפוש בחישוק</a>')
+            lines.append(f'{emoji} {H(it["text"])} ×{it["qty"]} · '
+                         f'<a href="{H(alt_search_url(store, it["text"]))}">חיפוש ב{name}</a>')
         rows.append([B(f"🗑 {it['text']}"[:60], callback_data=f"del:{it['id']}")])
     lines += ["", f"סה״כ <b>{ils(total)}</b>" + (f" · חיסכון ~{ils(saved)}" if saved else "")]
-    rows.append([B("🛍 פתח את החישוק", url=os.environ.get("HISHOOK_URL", "https://hahishook.com"))])
-    rows.append([B("🧹 הזמנתי – נקה", callback_data="clear:hishook")])
+    rows.append([B(f"🛍 פתח את {name}", url=ALT_SITE[store])])
+    rows.append([B("🧹 קניתי – נקה", callback_data=f"clear:{store}")])
     return "\n".join(lines), KB(rows)
+
+
+def hishook_view(hh):
+    return alt_view(hh, "hishook")
+
+
+async def max_cmd(update: Update, ctx):
+    t, kb = alt_view(hh_of(update), "max")
+    await update.message.reply_text(t, parse_mode=ParseMode.HTML, reply_markup=kb,
+                                    disable_web_page_preview=True)
 
 
 async def hishook_cmd(update: Update, ctx):
@@ -394,12 +421,12 @@ async def on_button(update: Update, ctx):
     hh = hh_of(update)
     data = qry.data
     act, _, rest = data.partition(":")
-    if act not in ("buy", "hsl", "list"):
+    if act not in ("buy", "hsl", "mxl", "list"):
         await qry.answer()
     if act == "noop":
         return
 
-    if act in ("list", "clear") and rest != "hishook":
+    if act in ("list", "clear") and rest not in ALT:
         if act == "clear":
             await qry.answer()
             db.clear(hh, "main", "done")
@@ -416,14 +443,14 @@ async def on_button(update: Update, ctx):
                         pass
         t, kb = list_view(hh)
         return await qry.edit_message_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
-    if act == "clear" and rest == "hishook":
-        db.clear(hh, "hishook")
-        return await qry.edit_message_text("🧹 רשימת החישוק נוקתה.")
+    if act == "clear" and rest in ALT:
+        db.clear(hh, rest)
+        return await qry.edit_message_text(f"🧹 רשימת {SHORT[rest]} נוקתה.")
 
     parts = rest.split(":")
     it = db.item(int(parts[0])) if parts and parts[0].isdigit() else None
     if not it or it["household_id"] != hh:
-        if act in ("buy", "hsl"):
+        if act in ("buy", "hsl", "mxl"):
             await qry.answer("הפריט כבר לא ברשימה")
             t, kb = list_view(hh)
             return await qry.edit_message_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
@@ -440,27 +467,29 @@ async def on_button(update: Update, ctx):
         db.set_setting(f"last_bought:{hh}", "")
         t, kb = list_view(hh)
         return await qry.edit_message_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
-    if act == "hsl":  # from the list: move to the HaHishook list in one tap
-        db.set_item(it["id"], list="hishook")
-        await qry.answer(f"💾 {it['text']} עבר לרשימת החישוק")
+    if act in ("hsl", "mxl"):  # from the list: move to the HaHishook / Max Stock list in one tap
+        store = "hishook" if act == "hsl" else "max"
+        db.set_item(it["id"], list=store)
+        await qry.answer(f"💾 {it['text']} עבר לרשימת {SHORT[store]}")
         t, kb = list_view(hh)
         return await qry.edit_message_text(t, parse_mode=ParseMode.HTML, reply_markup=kb)
     if act == "del":
         was = it["list"]
         db.q("DELETE FROM items WHERE id=:i", i=it["id"])
-        if was == "hishook" and "להזמנה מהחישוק" in (qry.message.text or ""):
-            t, kb = hishook_view(hh)
+        if was in ALT and "לקנייה ב" in (qry.message.text or ""):
+            t, kb = alt_view(hh, was)
             return await qry.edit_message_text(t, parse_mode=ParseMode.HTML, reply_markup=kb,
                                                disable_web_page_preview=True)
         return await edit(qry, f"🗑 {H(it['text'])} הוסר.")
-    if act == "hs":
-        db.set_item(it["id"], list="hishook")
+    if act in ("hs", "mx"):
+        store = "hishook" if act == "hs" else "max"
+        db.set_item(it["id"], list=store)
         it = db.item(it["id"])
-        await notify_others(ctx, hh, update.effective_user.id, f"💾 {H(it['text'])} נשמר לחישוק")
+        await notify_others(ctx, hh, update.effective_user.id, f"💾 {H(it['text'])} נשמר ל{SHORT[store]}")
         return await edit(qry, item_card(it), item_kb(it))
     if act == "alt":
         rows = []
-        for s in ("hinam", "telem", "hishook"):
+        for s in STORES:
             for i, p in enumerate(m.candidates(it["text"], s, 3, strict=False)):
                 rows.append([B(f"{LABEL[s].split()[0]} · {ils(p['price'])} · {p['name']}"[:62],
                                callback_data=f"pick:{it['id']}:{s}:{i}")])
@@ -486,7 +515,7 @@ async def on_button(update: Update, ctx):
 
 async def post_init(app: Application):
     await app.bot.set_my_commands([
-        ("list", "רשימת הקניות"), ("hishook", "רשימת החישוק"), ("invite", "הזמנת בן/בת זוג"),
+        ("list", "רשימת הקניות"), ("hishook", "רשימת החישוק"), ("max", "רשימת מקס סטוק"), ("invite", "הזמנת בן/בת זוג"),
         ("sources", "מצב מקורות מחירים"), ("refresh", "רענון מחירים"),
         ("synclink", "קישור סנכרון החישוק"), ("start", "עזרה")])
     asyncio.create_task(maybe_refresh())
@@ -500,6 +529,7 @@ def build():
     app.add_handler(CommandHandler("join", join_cmd))
     app.add_handler(CommandHandler("list", list_cmd))
     app.add_handler(CommandHandler(["hishook", "chishuk"], hishook_cmd))
+    app.add_handler(CommandHandler("max", max_cmd))
     app.add_handler(CommandHandler("sources", sources_cmd))
     app.add_handler(CommandHandler("refresh", refresh_cmd))
     app.add_handler(CommandHandler("synclink", synclink_cmd))

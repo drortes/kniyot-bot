@@ -26,7 +26,8 @@ TOKEN = os.environ["BOT_TOKEN"]
 PUBLIC = (os.environ.get("WEBHOOK_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
 HOOK_PATH = "/tg-" + TOKEN.split(":")[0]
 SECRET = os.environ.get("WEBHOOK_SECRET")
-SYNC_ORIGINS = {"https://hahishook.com": "hishook", "https://www.hinam-plus.com": "hinam"}
+SYNC_ORIGINS = {"https://hahishook.com": "hishook", "https://www.hinam-plus.com": "hinam",
+                "https://www.maxstock.co.il": "max"}
 tg = botapp.build()
 
 PAGE = """<!doctype html><html dir="rtl" lang="he"><meta charset="utf-8">
