@@ -75,20 +75,21 @@ DEFAULTS = {
     "תפוחי אדמה": "תפוח אדמה", "גזר": "גזר", "חזה עוף": "חזה עוף טרי", "שניצל": "שניצל עוף טרי",
     "פיתות": "פיתות", "במבה": "במבה 80 גרם", "קורנפלקס": "קורנפלקס",
 }
-# Words that turn a staple into a variant: a product carrying one is skipped unless the user wrote it.
-VARIANTS = [
-    "קוקוס", "שקדים", "סויה", "שיבולת", "אורז", "עמיד", "שוקו", "שוקולד", "קקאו", "וניל", "תות", "בננה",
-    "ללא לקטוז", "לקטוז", "דל", "לייט", "light", "0%", "1%", "אורגני", "מועשר", "בטעם", "קפה", "ממרח", "חטיף",
-    "אבקת", "מרוכז", "מותסס", "עזים", "כבשים", "ללא גלוטן", "מלא", "כוסמין", "שיפון", "קרם", "רוטב",
-    "מוקפא", "קפוא", "תרסיס", "עוגה", "עוגיות", "וופל", "ביסקוויט", "גלידה", "פודינג", "מעדן", "משקה",
-    "קציפה", "מיני", "חלבה", "סבון", "שמפו", "סכין", "מזון לחתולים", "מזון לכלבים",
-    # processed forms of fresh produce
-    "במלח", "בחומץ", "חמוץ", "חמוצים", "כבוש", "כבושים", "שימורי", "מיץ", "קמח", "מיובש", "מיובשים",
-    "מחית", "רסק", "צ'יפס", "סלט", "מבושל", "מבושלת", "טבעוני", "טבעונית",
-    # products that only contain the item (cornflakes in a chocolate bar, a milk pudding, a snack mix)
-    "קליק", "מילקי", "טבלה", "תפזורת", "מיקס", "פרה", "בדבש", "דבש", "מצופה", "בציפוי",
+# Words that turn the item into a *different product*: never offered, not even as an alternative.
+HARD = [
+    "קליק", "מילקי", "טבלה", "תפזורת", "מיקס", "פרה", "חטיף", "ממרח", "משקה", "עוגה", "עוגיות", "וופל",
+    "ביסקוויט", "גלידה", "פודינג", "מעדן", "סבון", "שמפו", "סכין", "מזון לחתולים", "מזון לכלבים", "מיץ", "קמח",
+    "סלט", "רוטב", "אבקת", "תרסיס", "קציפה", "מרוכז", "חלבה", "צ'יפס", "רסק", "מחית", "שימורי", "בקופסאות",
 ]
-
+# Words that make a *close variant*: skipped when the exact item exists, offered (marked ≈) when it doesn't.
+SOFT = [
+    "קוקוס", "שקדים", "סויה", "שיבולת", "אורז", "עמיד", "שוקו", "שוקולד", "קקאו", "וניל", "תות", "בננה",
+    "ללא לקטוז", "לקטוז", "דל", "לייט", "light", "0%", "1%", "אורגני", "אורגניים", "מועשר", "בטעם", "קפה",
+    "מותסס", "עזים", "כבשים", "ללא גלוטן", "מלא", "כוסמין", "שיפון", "קרם", "מוקפא", "קפוא", "מיני",
+    "במלח", "בחומץ", "חמוץ", "חמוצים", "כבוש", "כבושים", "מיובש", "מיובשים", "מבושל", "מבושלת",
+    "טבעוני", "טבעונית", "בדבש", "דבש", "מצופה", "בציפוי", "frosted", "במילוי",
+]
+VARIANTS = HARD + SOFT
 
 _SYN = {"נטול": "ללא", "נטולת": "ללא", "נטולי": "ללא", "בלי": "ללא"}
 
@@ -130,12 +131,12 @@ def _has_exact(tokens, phrase):
     return all(ok(w) for w in _tokens(phrase))
 
 
-def _variant_hits(name, query):
+def _variant_hits(name, query, words=None):
     nt, qt = _tokens(name), _tokens(query)
-    return [v for v in VARIANTS if _has_exact(nt, v) and not _has(qt, v)]
+    return [v for v in (words or VARIANTS) if _has_exact(nt, v) and not _has(qt, v)]
 
 
-def candidates(query, source, limit=3, strict=True):
+def candidates(query, source, limit=3, strict=True, generic=True):
     prods, names = _load(source)
     if not prods:
         return []
@@ -145,13 +146,13 @@ def candidates(query, source, limit=3, strict=True):
     raw = re.sub(r"(?:^| )לא \S+", " ", raw).strip() or raw
     query = raw if banned else query
     qn = norm(DEFAULTS.get(raw) or DEFAULTS.get(raw.rstrip("ים")) or query)
-    if source == "hishook":
-        for brand, generic in GENERIC.items():
+    if source == "hishook" and generic:
+        for brand, gen in GENERIC.items():
             if norm(brand) in qn:
-                qn = qn.replace(norm(brand), norm(generic))
+                qn = qn.replace(norm(brand), norm(gen))
     # every word the user wrote must really be in the product name (no "לבנה" -> "לאבנה");
     # for a brand mapped to a generic name (HaHishook), the generic words count instead
-    mapped = source == "hishook" and any(norm(b) in raw for b in GENERIC)
+    mapped = source == "hishook" and generic and any(norm(b) in raw for b in GENERIC)
     required = [w for w in (qn if mapped else raw).split()[: (2 if mapped else 4)]
                 if len(w) > 1 and not w.isdigit()]
     head = required[0] if required else ""
@@ -174,7 +175,9 @@ def candidates(query, source, limit=3, strict=True):
         if banned and any(t.translate(_FINALS).startswith(b) or t[1:].translate(_FINALS).startswith(b)
                           for t in _tokens(n) for b in banned):
             continue
-        bad = _variant_hits(prods[idx]["name"], f"{query} {qn}")
+        if _variant_hits(prods[idx]["name"], f"{query} {qn}", HARD):  # a different product altogether
+            continue
+        bad = _variant_hits(prods[idx]["name"], f"{query} {qn}", SOFT)
         if bad and strict:
             continue
         bonus = fuzz.token_set_ratio(qn, n) / 4 - 25 * len(bad)  # variants last when shown at all
@@ -205,8 +208,22 @@ def best(hh, query, source):
         for p in _load(source)[0]:
             if p["key"] == key:
                 return p
-    c = candidates(query, source, 1)
-    return c[0] if c else None
+    # exact product under its own name, then under the generic name (brands HaHishook doesn't carry)
+    for gen in (False, True):
+        c = candidates(query, source, 1, generic=gen)
+        if c:
+            return dict(c[0], alt=True) if gen and source == "hishook" and _generic_used(query) else c[0]
+    # no exact product: the closest variant, marked ≈ in the card
+    for gen in (False, True):
+        c = candidates(query, source, 1, strict=False, generic=gen)
+        if c:
+            return dict(c[0], alt=True)
+    return None
+
+
+def _generic_used(query):
+    q = norm(query)
+    return any(norm(b) in q for b in GENERIC)
 
 
 def offers_for(hh, query):

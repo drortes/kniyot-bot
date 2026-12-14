@@ -183,7 +183,9 @@ def item_card(it):
         else:
             pct = round((val[s] - val[best]) / val[best] * 100) if val[best] else 0
             lines.append(f"▫️ {SHORT[s]}  {price}{info}" + (f"  +{pct}%" if pct > 0 else ""))
-    if best:
+        if p.get("alt"):  # not the exact product: show what the alternative is
+            lines.append(f"      <i>≈ {H(p['name'][:38])}</i>")
+    if best and not found[best].get("alt"):
         lines.append(f"<i>{H(found[best]['name'][:45])}</i>")
     if it["list"] in ALT:
         lines.append(f"💾 ברשימת {SHORT[it['list']]}")
