@@ -160,12 +160,20 @@ def item_card(it):
     o, qty = it["offers"], it["qty"]
     found = {s: o[s] for s in STORES if o.get(s)}
     # compare per 100g/ml when every store has it (different pack sizes), otherwise by price
-    per_unit = len(found) > 1 and all(p.get("unit_price") for p in found.values())
+    # Compare like with like: per 100 g/ml when 2+ stores have it, else per unit (12 eggs, 32 rolls),
+    # else by price. A store on a different basis is shown without a % and can't "win".
+    grams = {s: p["unit_price"] for s, p in found.items() if p.get("unit_price")}
     counts = {s: sources.parse_count(p["name"]) for s, p in found.items()}
-    per_count = (not per_unit and len(found) > 1 and all(counts.values())
-                 and len({c[1] for c in counts.values()}) == 1)  # e.g. all priced per roll
-    val = {s: (p["unit_price"] if per_unit else p["price"] / counts[s][0] if per_count else p["price"])
-           for s, p in found.items()}
+    counts = {s: c for s, c in counts.items() if c}
+    words = [c[1] for c in counts.values()]
+    word = max(set(words), key=words.count) if words else None
+    per_count = {s: found[s]["price"] / c[0] for s, c in counts.items() if c[1] == word}
+    if len(grams) >= 2:
+        val = grams
+    elif len(per_count) >= 2:
+        val = per_count
+    else:
+        val = {s: p["price"] for s, p in found.items()}
     best = min(val, key=val.get) if val else None
     produce = item_icon(it)[0] == 0  # fruit & veg: compare per kilo
     head = f"{item_icon(it)[2]} <b>{H(it['text'])}</b>" + (f" ×{qty}" if qty > 1 else "")
@@ -184,7 +192,7 @@ def item_card(it):
             mark = ALT_MARK[s] if s in ALT else "✅"
             lines.append(f"{mark} {SHORT[s]}  <b>{price}</b>{info}")
         else:
-            pct = round((val[s] - val[best]) / val[best] * 100) if val[best] else 0
+            pct = round((val[s] - val[best]) / val[best] * 100) if s in val and val[best] else 0
             lines.append(f"▫️ {SHORT[s]}  {price}{info}" + (f"  +{pct}%" if pct > 0 else ""))
         if p.get("alt"):  # not the exact product: show what the alternative is
             lines.append(f"      <i>≈ {H(p['name'][:38])}</i>")
