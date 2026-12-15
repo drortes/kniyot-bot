@@ -76,7 +76,8 @@ async def check_hishook_sync(bot):
 
 async def maybe_refresh(force=False):
     st = db.statuses()
-    server_sources = [s for s in LABEL if s not in sources.BROWSER_SYNCED]
+    server_sources = [s for s in LABEL if s not in sources.BROWSER_SYNCED
+                      and (s != "osher" or os.environ.get("OSHER_STORE_ID"))]
     stale = [s for s in server_sources if force or s not in st or time.time() - st[s]["updated"] > REFRESH_HOURS * 3600]
     if not stale or _refresh_lock.locked():
         return
@@ -125,8 +126,9 @@ async def send_card(message, it):
     return await message.reply_text(item_card(it), parse_mode=ParseMode.HTML, reply_markup=item_kb(it))
 
 
-SHORT = {"hinam": "חינם פלוס", "telem": "תלם", "hishook": "חישוק", "max": "מקס"}
-STORES = ("hinam", "telem", "hishook", "max")
+SHORT = {"hinam": "חינם פלוס", "telem": "תלם", "osher": "אושר עד", "hishook": "חישוק", "max": "מקס"}
+REGULAR = ("hinam", "telem", "osher")  # where you do the weekly shop (totals in /list)
+STORES = REGULAR + ("hishook", "max")
 ALT = ("hishook", "max")  # alternative stores, each with its own "save for later" list
 ALT_SITE = {"hishook": os.environ.get("HISHOOK_URL", "https://hahishook.com"),
             "max": os.environ.get("MAX_URL", "https://www.maxstock.co.il")}
@@ -183,6 +185,8 @@ def item_card(it):
         lines.append(f"<i>✏️ {H(fixed)}</i>")
     for s in STORES:
         p = found.get(s)
+        if s == "osher" and not os.environ.get("OSHER_STORE_ID"):
+            continue
         if not p:
             lines.append(f"➖ {SHORT[s]}  —")
             continue
@@ -288,7 +292,8 @@ def list_view(hh):
     if not its:
         kb = KB([[B(f"↩️ החזר: {undo['text']}"[:40], callback_data=f"undo:{undo['id']}")]]) if undo else None
         return "🎉 הרשימה ריקה. שלחו הודעה כדי להוסיף פריטים.", kb
-    tot, miss = {"hinam": 0.0, "telem": 0.0}, {"hinam": 0, "telem": 0}
+    active = [s for s in REGULAR if s != "osher" or os.environ.get("OSHER_STORE_ID")]
+    tot, miss = {s: 0.0 for s in active}, {s: 0 for s in active}
     body, rows, last_dept = [], [], None
     for it in its:
         order, dept, emoji = item_icon(it)
@@ -344,7 +349,7 @@ def alt_view(hh, store="hishook"):
         if h:
             cost = h["price"] * it["qty"]
             total += cost
-            stores = [it["offers"][s]["price"] for s in ("hinam", "telem") if it["offers"].get(s)]
+            stores = [it["offers"][s]["price"] for s in REGULAR if it["offers"].get(s)]
             if stores:
                 saved += max(0.0, min(stores) * it["qty"] - cost)
             link = f'<a href="{H(h["url"])}">{H(h["name"][:40])}</a>' if h.get("url") else H(h["name"][:40])

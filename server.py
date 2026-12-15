@@ -125,6 +125,17 @@ async def sync_error(request: Request):
     return JSONResponse({"ok": True})
 
 
+async def osher_stores_page(request):
+    """List Osher Ad branches so the owner can pick one (set OSHER_STORE_ID in Render)."""
+    import asyncio as _a
+    try:
+        rows = await _a.to_thread(sources.osher_stores)
+    except Exception as e:
+        return PlainTextResponse(f"error: {e}", status_code=502)
+    rows.sort(key=lambda r: (r[2] or "", r[1] or ""))
+    return PlainTextResponse("\n".join(f"{sid}\t{city}\t{name}" for sid, name, city in rows))
+
+
 async def health(request):
     st = db.statuses()
     return JSONResponse({s: {"count": r["count"], "age_h": round((time.time() - r["updated"]) / 3600, 1),
@@ -175,6 +186,7 @@ web = Starlette(routes=[
     Route("/sync", sync_page), Route("/sync-receive", sync_receive),
     Route("/import/{source}", import_catalog, methods=["POST"]),
     Route("/sync-error/{source}", sync_error, methods=["POST"]),
+    Route("/osher-stores", osher_stores_page),
     Route("/", health), Route("/health", health),
 ], lifespan=lifespan)
 

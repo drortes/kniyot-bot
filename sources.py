@@ -17,6 +17,7 @@ UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
 SOURCES = {
     "hishook": "החישוק",
     "max": "מקס סטוק",
+    "osher": os.environ.get("OSHER_LABEL", "אושר עד"),
     "hinam": os.environ.get("HINAM_LABEL", "חינם פלוס תנובות"),
     "telem": os.environ.get("TELEM_LABEL", "תלם מרקט קדימה"),
 }
@@ -267,6 +268,104 @@ PARSERS = {"hishook": lambda items: parse_hishook(items), "hinam": lambda items:
 MIN_PRODUCTS = {"hishook": 100, "hinam": 1000, "max": 200}
 
 
+# ---------- Osher Ad: government price-transparency files (FTP, public user "osherad") ----------
+OSHER_HOST = "url.retail.publishedprices.co.il"
+OSHER_CHAIN = "7290103152017"
+
+
+def _ftp():
+    from ftplib import FTP_TLS
+    ftp = FTP_TLS(OSHER_HOST, os.environ.get("OSHER_FTP_USER", "osherad"), "", timeout=120)
+    setattr(ftp, "trust_server_pasv_ipv4_address", True)
+    return ftp
+
+
+def _ftp_latest(ftp, pattern):
+    names = [n for n in ftp.nlst(pattern) if n.endswith((".gz", ".xml"))]
+    return max(names, key=lambda n: re.findall(r"\d{12}", n)[-1] if re.findall(r"\d{12}", n) else n) if names else None
+
+
+def _ftp_get(ftp, name):
+    import gzip
+    import io
+    buf = io.BytesIO()
+    ftp.retrbinary("RETR " + name, buf.write)
+    data = buf.getvalue()
+    if data[:2] == b"\x1f\x8b":
+        data = gzip.decompress(data)
+    elif data[:2] == b"PK":
+        import zipfile
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            data = z.read(z.namelist()[0])
+    return data
+
+
+def _xml_rows(data, tag):
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(data)
+    for el in root.iter():
+        if el.tag.lower() == tag.lower():
+            yield {c.tag.lower(): (c.text or "").strip() for c in el}
+
+
+def osher_stores():
+    """[(store_id, name, city)] from the latest Stores file."""
+    ftp = _ftp()
+    try:
+        name = _ftp_latest(ftp, "Stores*")
+        rows = list(_xml_rows(_ftp_get(ftp, name), "Store")) if name else []
+    finally:
+        ftp.close()
+    return [(r.get("storeid"), r.get("storename"), r.get("city")) for r in rows]
+
+
+_UNITS_G = {"גרם": 1, "גר": 1, "ג": 1, "קילוגרם": 1000, "קילו": 1000, "ק\"ג": 1000, "קג": 1000}
+_UNITS_ML = {"מ\"ל": 1, "מל": 1, "מיליליטר": 1, "ליטר": 1000, "ל": 1000}
+
+
+def parse_osher(rows):
+    out = []
+    for r in rows:
+        try:
+            price = float(r.get("itemprice") or 0)
+        except ValueError:
+            continue
+        name = r.get("itemname") or ""
+        if price <= 0 or not name:
+            continue
+        p = {"key": r.get("itemcode") or name, "name": name.strip(), "price": price, "url": None,
+             "unit_price": None, "unit": None, "image": None}
+        try:
+            qty = float(r.get("quantity") or 0)
+        except ValueError:
+            qty = 0
+        unit = (r.get("unitqty") or "").replace("'", "").strip()
+        if qty > 0 and r.get("bisweighted") not in ("1", "true"):
+            if unit in _UNITS_G:
+                p["unit_price"], p["unit"] = round(price / (qty * _UNITS_G[unit]) * 100, 2), "100 גרם"
+            elif unit in _UNITS_ML:
+                p["unit_price"], p["unit"] = round(price / (qty * _UNITS_ML[unit]) * 100, 2), "100 מ\"ל"
+        elif r.get("bisweighted") in ("1", "true"):  # sold by weight: the price is per kg
+            p["unit_price"], p["unit"] = round(price / 10, 2), "100 גרם"
+        out.append(with_unit_price(p))
+    return out
+
+
+def fetch_osher_sync():
+    store = os.environ.get("OSHER_STORE_ID")
+    if not store:
+        raise RuntimeError("OSHER_STORE_ID not set - pick a branch at /osher-stores")
+    ftp = _ftp()
+    try:
+        name = _ftp_latest(ftp, f"PriceFull{OSHER_CHAIN}-{int(store):03d}-*") or \
+               _ftp_latest(ftp, f"PriceFull{OSHER_CHAIN}-{store}-*")
+        if not name:
+            raise RuntimeError(f"no PriceFull file for store {store}")
+        return parse_osher(list(_xml_rows(_ftp_get(ftp, name), "Item")))
+    finally:
+        ftp.close()
+
+
 async def refresh(which=None):
     which = which or list(SOURCES)
     async with httpx.AsyncClient(headers=UA, timeout=30, follow_redirects=True) as client:
@@ -278,6 +377,8 @@ async def refresh(which=None):
                     prods = await fetch_wolt(client, os.environ.get("TELEM_WOLT_SLUG", "telem-market-kadima"))
                 elif s == "hinam":
                     prods = await fetch_hinam(client)
+                elif s == "osher":
+                    prods = await asyncio.to_thread(fetch_osher_sync)
                 else:
                     continue
                 if not prods:

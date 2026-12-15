@@ -245,7 +245,7 @@ def _vocab():
     stamp = tuple(sorted((k, v["updated"]) for k, v in db.statuses().items()))
     if _vocab_cache["stamp"] != stamp:
         freq = {}
-        for src in ("hinam", "telem", "hishook", "max"):
+        for src in ("hinam", "telem", "osher", "hishook", "max"):
             for n in _load(src)[1]:
                 for t in set(re.findall(r"[א-ת]{3,}", n)):
                     freq[t] = freq.get(t, 0) + 1
@@ -292,7 +292,7 @@ def correct(text):
 
 
 def offers_for(hh, query):
-    return {s: best(hh, query, s) for s in ("hinam", "telem", "hishook", "max")}
+    return {s: best(hh, query, s) for s in ("hinam", "telem", "osher", "hishook", "max")}
 
 
 def comparable(p):
@@ -303,7 +303,7 @@ def comparable(p):
 def alt_saving(offers, src="hishook"):
     """% saved buying at an alternative store (HaHishook / Max Stock) vs. the cheaper regular store, or None."""
     h = offers.get(src)
-    stores = [offers[s] for s in ("hinam", "telem") if offers.get(s)]
+    stores = [offers[s] for s in ("hinam", "telem", "osher") if offers.get(s)]
     if not h or not stores:
         return None
     both_unit = h.get("unit_price") and all(s.get("unit_price") for s in stores)
