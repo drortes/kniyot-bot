@@ -170,6 +170,9 @@ def item_card(it):
     produce = item_icon(it)[0] == 0  # fruit & veg: compare per kilo
     head = f"{item_icon(it)[2]} <b>{H(it['text'])}</b>" + (f" ×{qty}" if qty > 1 else "")
     lines = [head]
+    fixed = db.get_setting(f"fixed:{it['id']}")
+    if fixed:
+        lines.append(f"<i>✏️ {H(fixed)}</i>")
     for s in STORES:
         p = found.get(s)
         if not p:
@@ -204,6 +207,11 @@ def item_kb(it):
 
 def compute_offers(hh, it_id):
     it = db.item(it_id)
+    fixed, changes = m.correct(it["text"])
+    if changes:  # typo: keep the item under its correct name, and say so on the card
+        db.set_item(it_id, text=fixed)
+        db.set_setting(f"fixed:{it_id}", " · ".join(f"{w} ← {c}" for w, c in changes))
+        it = db.item(it_id)
     offers = m.offers_for(hh, it["text"])
     db.set_offers(it_id, offers)
     return db.item(it_id)

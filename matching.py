@@ -226,6 +226,70 @@ def _generic_used(query):
     return any(norm(b) in q for b in GENERIC)
 
 
+# ---------- spelling correction against the words that actually appear in the catalogs ----------
+_vocab_cache = {"stamp": None, "freq": {}, "by_key": {}}
+_PHON = str.maketrans({"ק": "כ", "ך": "כ", "ת": "ט", "ש": "ס", "ע": "א", "ם": "מ", "ן": "נ", "ף": "פ", "ץ": "צ"})
+KEEP = {"לא", "ללא", "בלי", "עם", "של", "גרם", "ליטר", "קג"}
+
+
+def _phonetic(w):
+    """sound-alike key: כ/ק, ט/ת, ס/ש, א/ע, final ה≈א, and no ו/י (often added or dropped)"""
+    w = w.translate(_PHON)
+    if len(w) > 2 and w.endswith("ה"):
+        w = w[:-1] + "א"
+    return w[0] + w[1:].replace("ו", "").replace("י", "") if w else w
+
+
+def _vocab():
+    stamp = tuple(sorted((k, v["updated"]) for k, v in db.statuses().items()))
+    if _vocab_cache["stamp"] != stamp:
+        freq = {}
+        for src in ("hinam", "telem", "hishook", "max"):
+            for n in _load(src)[1]:
+                for t in set(re.findall(r"[א-ת]{3,}", n)):
+                    freq[t] = freq.get(t, 0) + 1
+        by_key = {}
+        for t, f in freq.items():
+            k = _phonetic(t)
+            if f > by_key.get(k, ("", 0))[1]:
+                by_key[k] = (t, f)
+        _vocab_cache.update(stamp=stamp, freq=freq, by_key=by_key)
+    return _vocab_cache["freq"], _vocab_cache["by_key"]
+
+
+def correct_word(w):
+    """-> the catalog spelling of w, or w itself when it's already a known word / nothing close enough."""
+    if len(w) < 3 or not re.fullmatch(r"[א-ת]+", w) or w in KEEP:
+        return w
+    freq, by_key = _vocab()
+    if w in freq or any(_word_match(w, t) for t in freq):  # known word, or its singular/plural is
+        return w
+    hit = by_key.get(_phonetic(w))
+    if hit:
+        return hit[0]
+    # one or two wrong letters: the most common catalog word within that distance
+    from rapidfuzz.distance import Levenshtein
+    best, best_f = None, 0
+    limit = 1 if len(w) <= 5 else 2
+    for t, f in freq.items():
+        if abs(len(t) - len(w)) <= limit and f >= 2 and Levenshtein.distance(w, t, score_cutoff=limit) <= limit:
+            if f > best_f:
+                best, best_f = t, f
+    return best or w
+
+
+def correct(text):
+    """-> (corrected text, [(wrong, right), ...])"""
+    words, changes = text.split(), []
+    out = []
+    for w in words:
+        c = correct_word(w)
+        if c != w:
+            changes.append((w, c))
+        out.append(c)
+    return " ".join(out), changes
+
+
 def offers_for(hh, query):
     return {s: best(hh, query, s) for s in ("hinam", "telem", "hishook", "max")}
 
