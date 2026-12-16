@@ -157,6 +157,12 @@ def pack_info(p, per_kg=False):
     return "".join(f" · {x}" for x in parts)
 
 
+def bar_of(v, best, width=8):
+    """Price bar: cheapest = 3 blocks, the rest grow with how much more they cost (capped)."""
+    n = 3 if not best else min(width, max(3, round(3 * v / best)))
+    return "▰" * n
+
+
 def item_card(it):
     """Short card: one line per store, ✅ on the cheapest, % more for the rest, winner's product name."""
     o, qty = it["offers"], it["qty"]
@@ -192,14 +198,17 @@ def item_card(it):
             continue
         price = ils(p["price"] * qty)
         info = f"<i>{pack_info(p, per_kg=produce)}</i>"
+        bar = f" <code>{bar_of(val[s], val[best])}</code>" if s in val and len(val) >= 2 else ""
         if s == best:
             mark = ALT_MARK[s] if s in ALT else "✅"
-            lines.append(f"{mark} {SHORT[s]}  <b>{price}</b>{info}")
+            lines.append(f"{mark} {SHORT[s]}{bar}  <b>{price}</b>{info}")
         else:
             pct = round((val[s] - val[best]) / val[best] * 100) if s in val and val[best] else 0
-            lines.append(f"▫️ {SHORT[s]}  {price}{info}" + (f"  +{pct}%" if pct > 0 else ""))
+            lines.append(f"▫️ {SHORT[s]}{bar}  {price}{info}" + (f"  +{pct}%" if pct > 0 else ""))
         if p.get("alt"):  # not the exact product: show what the alternative is
             lines.append(f"      <i>≈ {H(p['name'][:38])}</i>")
+        elif s not in val and len(val) >= 2:  # no weight on the site: can't compare fairly, show what it is
+            lines.append(f"      <i>⚠️ בלי משקל · {H(p['name'][:34])}</i>")
     if best and not found[best].get("alt"):
         lines.append(f"<i>{H(found[best]['name'][:45])}</i>")
     if it["list"] in ALT:
