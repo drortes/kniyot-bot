@@ -351,16 +351,39 @@ def parse_osher(rows):
     return out
 
 
+def osher_files(ftp=None):
+    own = ftp is None
+    ftp = ftp or _ftp()
+    try:
+        return ftp.nlst()
+    finally:
+        if own:
+            ftp.close()
+
+
+def _osher_pick(names, store):
+    """Newest PriceFull (else Price) file of the branch; tolerant to padding and case."""
+    want = int(store)
+    for kind in ("pricefull", "price"):
+        hits = []
+        for n in names:
+            m = re.match(rf"{kind}{OSHER_CHAIN}-(\d+)-(\d+)", n.rsplit("/", 1)[-1], re.I)
+            if m and int(m.group(1)) == want:
+                hits.append((m.group(2), n))
+        if hits:
+            return max(hits)[1]
+    return None
+
+
 def fetch_osher_sync():
     store = os.environ.get("OSHER_STORE_ID", "023")
-    if not store:
-        raise RuntimeError("OSHER_STORE_ID not set - pick a branch at /osher-stores")
     ftp = _ftp()
     try:
-        name = _ftp_latest(ftp, f"PriceFull{OSHER_CHAIN}-{int(store):03d}-*") or \
-               _ftp_latest(ftp, f"PriceFull{OSHER_CHAIN}-{store}-*")
+        names = ftp.nlst()
+        name = _osher_pick(names, store)
         if not name:
-            raise RuntimeError(f"no PriceFull file for store {store}")
+            sample = ", ".join(n for n in names if "price" in n.lower())[:300]
+            raise RuntimeError(f"no price file for store {store} ({len(names)} files; {sample})")
         return parse_osher(list(_xml_rows(_ftp_get(ftp, name), "Item")))
     finally:
         ftp.close()
