@@ -352,7 +352,7 @@ def parse_osher(rows):
 
 
 def fetch_osher_sync():
-    store = os.environ.get("OSHER_STORE_ID")
+    store = os.environ.get("OSHER_STORE_ID", "023")
     if not store:
         raise RuntimeError("OSHER_STORE_ID not set - pick a branch at /osher-stores")
     ftp = _ftp()
