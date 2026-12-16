@@ -367,7 +367,13 @@ def _osher_pick(names, store):
     for kind in ("pricefull", "price"):
         hits = []
         for n in names:
-            m = re.match(rf"{kind}{OSHER_CHAIN}-(\d+)-(\d+)", n.rsplit("/", 1)[-1], re.I)
+            # Price<chain>-<subchain>-<store>-<yyyymmdd>-<hhmmss>.gz  (older: <chain>-<store>-<stamp>)
+            base = n.rsplit("/", 1)[-1]
+            m = re.match(rf"{kind}{OSHER_CHAIN}-(\d+)-(\d+)-(\d{{8}})-(\d+)", base, re.I)
+            if m and int(m.group(2)) == want:
+                hits.append((m.group(3) + m.group(4), n))
+                continue
+            m = re.match(rf"{kind}{OSHER_CHAIN}-(\d+)-(\d{{8,}})", base, re.I)
             if m and int(m.group(1)) == want:
                 hits.append((m.group(2), n))
         if hits:
