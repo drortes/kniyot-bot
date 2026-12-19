@@ -129,7 +129,7 @@ async def send_card(message, it):
 
 
 SHORT = {"hinam": "חינם פלוס", "telem": "תלם", "osher": "אושר עד", "hishook": "חישוק", "max": "מקס"}
-REGULAR = ("hinam", "telem", "osher")  # where you do the weekly shop (totals in /list)
+REGULAR = ("hinam", "telem") + (("osher",) if os.environ.get("OSHER_STORE_ID") else ())  # weekly-shop stores
 STORES = REGULAR + ("hishook", "max")
 ALT = ("hishook", "max")  # alternative stores, each with its own "save for later" list
 ALT_SITE = {"hishook": os.environ.get("HISHOOK_URL", "https://hahishook.com"),
