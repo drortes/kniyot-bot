@@ -136,6 +136,67 @@ async def osher_stores_page(request):
     return PlainTextResponse("\n".join(f"{sid}\t{city}\t{name}" for sid, name, city in rows))
 
 
+# ---------- mini app (/app): the shopping list as a page inside Telegram ----------
+def _webapp_user(request):
+    """Check Telegram's signature on initData -> (user dict, start_param) or None."""
+    import hashlib
+    import hmac
+    from urllib.parse import parse_qsl
+    raw = request.headers.get("X-Init-Data", "")
+    data = dict(parse_qsl(raw, keep_blank_values=True))
+    got = data.pop("hash", "")
+    check = "\n".join(f"{k}={v}" for k, v in sorted(data.items()))
+    key = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
+    if not got or not hmac.compare_digest(hmac.new(key, check.encode(), hashlib.sha256).hexdigest(), got):
+        return None
+    if time.time() - int(data.get("auth_date", "0")) > 7 * 86400:
+        return None
+    return json.loads(data.get("user", "{}")), data.get("start_param", "")
+
+
+async def _hh(request):
+    who = _webapp_user(request)
+    if not who or not who[0].get("id"):
+        return None
+    user, start = who
+    if start.startswith("g") and start[1:].isdigit():  # opened from the group: must be a member
+        chat = -int(start[1:])
+        try:
+            mem = await tg.bot.get_chat_member(chat, user["id"])
+        except Exception:
+            return None
+        return chat if mem.status in ("creator", "administrator", "member", "restricted") else None
+    groups = db.group_ids()  # private chat: the group list if the user is in exactly one group
+    mine = []
+    for g in groups:
+        with contextlib.suppress(Exception):
+            if (await tg.bot.get_chat_member(g, user["id"])).status in ("creator", "administrator", "member"):
+                mine.append(g)
+    return mine[0] if len(mine) == 1 else db.household_of(user["id"], user.get("first_name"))
+
+
+_PAGE = open(os.path.join(os.path.dirname(__file__), "miniapp.html"), encoding="utf-8").read()
+
+
+async def miniapp(request):
+    return HTMLResponse(_PAGE)
+
+
+async def api_list(request):
+    hh = await _hh(request)
+    if hh is None:
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    return JSONResponse(botapp.list_data(hh))
+
+
+async def api_act(request):
+    hh = await _hh(request)
+    if hh is None:
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    ok = botapp.list_action(hh, request.path_params["act"], int(request.path_params["item"]))
+    return JSONResponse({"ok": ok}, status_code=200 if ok else 400)
+
+
 async def health(request):
     st = db.statuses()
     return JSONResponse({s: {"count": r["count"], "age_h": round((time.time() - r["updated"]) / 3600, 1),
@@ -187,6 +248,8 @@ web = Starlette(routes=[
     Route("/import/{source}", import_catalog, methods=["POST"]),
     Route("/sync-error/{source}", sync_error, methods=["POST"]),
     Route("/osher-stores", osher_stores_page),
+    Route("/app", miniapp), Route("/api/list", api_list),
+    Route("/api/{act}/{item:int}", api_act, methods=["POST"]),
     Route("/", health), Route("/health", health),
 ], lifespan=lifespan)
 

@@ -1,12 +1,14 @@
 """Shared grocery-list Telegram bot with price comparison
 (Hinam Plus Tnuvot, Telem Market Kadima, HaHishook)."""
 import asyncio
+import contextlib
 import html
 import logging
 import os
 import time
 
-from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup as KB, InputMediaPhoto, Update
+from telegram import (InlineKeyboardButton as B, InlineKeyboardMarkup as KB, InputMediaPhoto, MenuButtonWebApp,
+                      Update, WebAppInfo)
 from telegram.constants import ParseMode
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
@@ -334,9 +336,11 @@ async def join_cmd(update: Update, ctx):
     await update.message.reply_text("✅ הצטרפת לרשימה המשותפת!" if ok else "❌ קוד לא נמצא")
 
 
-def list_view(hh):
+def list_view(hh, private=None):
     """Grouped, coloured list in the message text; one row of buttons per item:
     tap the item = bought (disappears, undo available), 💾 = move to the HaHishook list."""
+    if private is None:
+        private = hh > 0  # groups have negative ids
     its = sorted(db.items(hh), key=lambda it: (item_icon(it)[0], it["id"]))
     last = db.get_setting(f"last_bought:{hh}")
     undo = db.item(int(last)) if last and last.isdigit() else None
@@ -365,17 +369,79 @@ def list_view(hh):
         hs = "".join(f" {ALT_MARK[a]}" for a in ALT if (m.alt_saving(o, a) or 0) > 0)
         qty = f" ×{it['qty']}" if it["qty"] > 1 else ""
         body.append(f"{emoji} {H(it['text'])}{qty}<i>{where}</i>{hs}")
-        rows.append([B(f"{emoji} {it['text']}{qty}"[:40], callback_data=f"buy:{it['id']}"),
-                     B("💾חישוק", callback_data=f"hsl:{it['id']}"),
-                     B("💾מקס", callback_data=f"mxl:{it['id']}")])
     head = [f"📝 <b>רשימת קניות</b> · {len(its)} פריטים",
             " · ".join(f"{SHORT[s]} <b>{ils(tot[s])}</b>" + (f" (חסר {miss[s]})" if miss[s] else "") for s in tot)]
-    foot = ["", "<i>לחיצה על מוצר = נקנה · 💾 = לרשימת חישוק/מקס · 🟢 זול בחישוק · 🟠 זול במקס</i>"]
+    foot = ["", "<i>🟢 זול בחישוק · 🟠 זול במקס</i>"]
+    rows.append([app_button(hh, private)])
     nav = [B("🔄 רענן", callback_data="list")]
     if undo:
         nav.insert(0, B(f"↩️ החזר: {undo['text']}"[:30], callback_data=f"undo:{undo['id']}"))
     rows.append(nav)
     return "\n".join(head + body + foot), KB(rows)
+
+
+def list_data(hh):
+    """Everything the mini app shows: totals, items grouped by department, undo."""
+    its = sorted(db.items(hh), key=lambda it: (item_icon(it)[0], it["id"]))
+    tot, miss = {s: 0.0 for s in ("hinam", "telem")}, {s: 0 for s in ("hinam", "telem")}
+    groups = []
+    for it in its:
+        order, dept, emoji = item_icon(it)
+        if not groups or groups[-1]["dept"] != dept:
+            groups.append({"dept": dept, "order": order, "items": []})
+        o, q_ = it["offers"], it["qty"]
+        prices = {s: round(o[s]["price"] * q_, 2) for s in STORES if o.get(s)}
+        for s in tot:
+            if s in prices:
+                tot[s] += prices[s]
+            else:
+                miss[s] += 1
+        reg = {s: p for s, p in prices.items() if s in tot}
+        cheapest = min(reg, key=reg.get) if reg else None
+        groups[-1]["items"].append({
+            "id": it["id"], "text": it["text"], "qty": q_, "emoji": emoji,
+            "cheap": {"store": SHORT[cheapest], "price": reg[cheapest]} if cheapest else None,
+            "alt": [a_ for a_ in ALT if (m.alt_saving(o, a_) or 0) > 0],
+            "stores": [{"store": SHORT[s], "price": prices[s],
+                        "name": o[s].get("name", ""), "best": s == cheapest} for s in STORES if s in prices],
+        })
+    last = db.get_setting(f"last_bought:{hh}")
+    undo = db.item(int(last)) if last and last.isdigit() else None
+    if undo and (undo["household_id"] != hh or undo["status"] != "done"):
+        undo = None
+    return {"count": len(its), "groups": groups,
+            "totals": [{"store": SHORT[s], "total": round(tot[s], 2), "missing": miss[s]} for s in tot],
+            "undo": {"id": undo["id"], "text": undo["text"]} if undo else None}
+
+
+def list_action(hh, act, item_id):
+    it = db.item(item_id)
+    if not it or it["household_id"] != hh:
+        return False
+    if act == "buy":
+        db.set_item(item_id, status="done")
+        db.set_setting(f"last_bought:{hh}", item_id)
+    elif act == "undo":
+        db.set_item(item_id, status="open")
+        db.set_setting(f"last_bought:{hh}", "")
+    elif act in ("hishook", "max"):
+        db.set_item(item_id, list=act)
+    elif act == "del":
+        db.set_item(item_id, status="deleted")
+    else:
+        return False
+    return True
+
+
+def app_button(hh, private):
+    """Private chat: a Web App button. Group: Telegram only allows a t.me link to the bot's main mini app."""
+    base = (os.environ.get("WEBHOOK_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+    if private:
+        return B("📋 פתח את הרשימה", web_app=WebAppInfo(url=f"{base}/app"))
+    return B("📋 פתח את הרשימה", url=f"https://t.me/{BOT_USERNAME[0]}?startapp=g{abs(hh)}")
+
+
+BOT_USERNAME = [""]
 
 
 async def list_cmd(update: Update, ctx):
@@ -594,6 +660,11 @@ async def post_init(app: Application):
         ("list", "רשימת הקניות"), ("hishook", "רשימת החישוק"), ("max", "רשימת מקס סטוק"), ("invite", "הזמנת בן/בת זוג"),
         ("sources", "מצב מקורות מחירים"), ("refresh", "רענון מחירים"),
         ("synclink", "קישור סנכרון החישוק"), ("start", "עזרה")])
+    BOT_USERNAME[0] = (await app.bot.get_me()).username
+    base = (os.environ.get("WEBHOOK_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+    if base:  # the "📋 רשימה" button next to the message box in private chat
+        with contextlib.suppress(Exception):
+            await app.bot.set_chat_menu_button(menu_button=MenuButtonWebApp("📋 רשימה", WebAppInfo(f"{base}/app")))
     asyncio.create_task(maybe_refresh())
 
 

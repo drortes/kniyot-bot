@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>רשימת קניות</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#fff);--fg:var(--tg-theme-text-color,#111);--mut:var(--tg-theme-hint-color,#888);
+--card:var(--tg-theme-secondary-bg-color,#f3f3f5);--acc:var(--tg-theme-button-color,#2a9df4);--acc-fg:var(--tg-theme-button-text-color,#fff);
+--line:color-mix(in srgb,var(--fg) 10%,transparent)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 -apple-system,system-ui,"Segoe UI",Arial,sans-serif;direction:rtl;text-align:right}
+header{position:sticky;top:0;background:var(--bg);padding:12px 14px 8px;border-bottom:1px solid var(--line);z-index:5}
+h1{font-size:19px;margin:0 0 4px;font-weight:600}
+.tot{display:flex;gap:8px;flex-wrap:wrap}
+.pill{background:var(--card);border-radius:10px;padding:4px 10px;font-size:14px}
+.pill b{font-weight:600}.pill small{color:var(--mut)}
+main{padding:4px 12px 90px}
+.dept{display:flex;align-items:center;gap:8px;margin:16px 2px 6px;font-weight:600;font-size:15px}
+.dot{width:10px;height:10px;border-radius:3px;flex:none}
+.it{background:var(--card);border-radius:12px;margin-bottom:6px;overflow:hidden;transition:opacity .25s,transform .25s}
+.it.gone{opacity:0;transform:translateX(-30px)}
+.row{display:flex;align-items:center;gap:10px;padding:11px 12px}
+.box{width:24px;height:24px;border:2px solid var(--mut);border-radius:7px;flex:none;display:flex;align-items:center;justify-content:center;font-size:15px;color:var(--acc-fg)}
+.it.done .box{background:var(--acc);border-color:var(--acc)}
+.txt{flex:1;min-width:0}
+.name{word-break:break-word}
+.sub{font-size:13px;color:var(--mut)}
+.tag{font-size:12px;border-radius:6px;padding:1px 6px;margin-inline-start:4px;white-space:nowrap}
+.t-h{background:#e3f6e8;color:#1f7a3a}.t-m{background:#fdeedd;color:#9a5a12}
+.more{border:0;background:none;color:var(--mut);font-size:20px;padding:0 4px}
+.det{display:none;padding:0 12px 10px 12px;font-size:14px}
+.it.open .det{display:block}
+.st{display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-top:1px solid var(--line)}
+.st .n{color:var(--mut);font-size:12px;display:block}
+.acts{display:flex;gap:6px;margin-top:8px}
+.acts button{flex:1;border:0;border-radius:9px;padding:8px;background:var(--bg);color:var(--fg);font-size:14px}
+.empty{text-align:center;color:var(--mut);margin-top:60px;font-size:17px}
+#toast{position:fixed;bottom:14px;right:12px;left:12px;background:var(--fg);color:var(--bg);border-radius:12px;padding:12px 14px;
+display:none;align-items:center;justify-content:space-between;gap:10px;z-index:9;font-size:15px}
+#toast button{border:0;background:none;color:var(--acc);font-weight:600;font-size:15px}
+</style>
+</head>
+<body>
+<header><h1>📝 רשימת קניות <span id="cnt" class="sub"></span></h1><div class="tot" id="tot"></div></header>
+<main id="list"><p class="empty">טוען…</p></main>
+<div id="toast"><span id="tmsg"></span><button id="tundo">↩️ החזר</button></div>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+const COLORS = ["#4caf50","#ffc107","#2196f3","#f44336","#8d6e63","#9c27b0","#ff9800","#9e9e9e","#424242"];
+const ALTN = {hishook: ["חישוק", "t-h"], max: ["מקס", "t-m"]};
+const auth = () => ({"X-Init-Data": tg ? tg.initData : ""});
+const ils = v => "₪" + Number(v).toFixed(2);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let undoId = null, timer = null; const opened = new Set();
+
+async function load() {
+  const r = await fetch("api/list", {headers: auth()});
+  if (!r.ok) { document.getElementById("list").innerHTML = `<p class="empty">אין גישה לרשימה (${r.status})</p>`; return; }
+  render(await r.json());
+}
+
+function render(d) {
+  document.getElementById("cnt").textContent = d.count ? `· ${d.count}` : "";
+  document.getElementById("tot").innerHTML = d.totals.map(t =>
+    `<span class="pill">${esc(t.store)} <b>${ils(t.total)}</b>${t.missing ? ` <small>(חסר ${t.missing})</small>` : ""}</span>`).join("");
+  const L = document.getElementById("list");
+  if (!d.count) { L.innerHTML = `<p class="empty">🎉 הרשימה ריקה</p>`; return; }
+  L.innerHTML = d.groups.map(g => `
+    <div class="dept"><span class="dot" style="background:${COLORS[g.order % COLORS.length]}"></span>${esc(g.dept)}</div>
+    ${g.items.map(it => `
+      <div class="it${opened.has(String(it.id)) ? " open" : ""}" id="i${it.id}">
+        <div class="row">
+          <span class="box" data-buy="${it.id}"></span>
+          <div class="txt" data-buy="${it.id}">
+            <div class="name">${it.emoji} ${esc(it.text)}${it.qty > 1 ? ` ×${it.qty}` : ""}
+              ${it.alt.map(a => `<span class="tag ${ALTN[a][1]}">זול ב${ALTN[a][0]}</span>`).join("")}</div>
+            ${it.cheap ? `<div class="sub">${esc(it.cheap.store)} ${ils(it.cheap.price)}</div>` : `<div class="sub">אין מחיר</div>`}
+          </div>
+          <button class="more" data-open="${it.id}" aria-label="פרטים">⌄</button>
+        </div>
+        <div class="det">
+          ${it.stores.map(s => `<div class="st"><span>${s.best ? "✅ " : ""}${esc(s.store)}<span class="n">${esc(s.name)}</span></span><b>${ils(s.price)}</b></div>`).join("")}
+          <div class="acts">
+            <button data-act="hishook" data-id="${it.id}">💾 חישוק</button>
+            <button data-act="max" data-id="${it.id}">💾 מקס</button>
+            <button data-act="del" data-id="${it.id}">🗑 מחק</button>
+          </div>
+        </div>
+      </div>`).join("")}`).join("");
+}
+
+async function act(a, id, msg) {
+  const el = document.getElementById("i" + id);
+  if (el) { el.classList.add("done"); setTimeout(() => el.classList.add("gone"), 120); }
+  if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred("light");
+  await fetch("api/" + a + "/" + id, {method: "POST", headers: auth()});
+  if (msg) toast(msg, a === "buy" ? id : null);
+  setTimeout(load, 300);
+}
+
+function toast(msg, id) {
+  undoId = id;
+  document.getElementById("tmsg").textContent = msg;
+  document.getElementById("tundo").style.display = id ? "" : "none";
+  document.getElementById("toast").style.display = "flex";
+  clearTimeout(timer); timer = setTimeout(() => document.getElementById("toast").style.display = "none", 5000);
+}
+
+document.getElementById("tundo").onclick = async () => {
+  if (!undoId) return;
+  document.getElementById("toast").style.display = "none";
+  await fetch("api/undo/" + undoId, {method: "POST", headers: auth()});
+  load();
+};
+
+document.getElementById("list").addEventListener("click", e => {
+  const t = e.target.closest("[data-buy],[data-open],[data-act]");
+  if (!t) return;
+  if (t.dataset.open) {
+    const on = document.getElementById("i" + t.dataset.open).classList.toggle("open");
+    on ? opened.add(t.dataset.open) : opened.delete(t.dataset.open);
+    return;
+  }
+  if (t.dataset.buy) {
+    const name = document.querySelector(`#i${t.dataset.buy} .name`).textContent.trim();
+    return act("buy", t.dataset.buy, `✅ ${name} נקנה`);
+  }
+  const labels = {hishook: "💾 עבר לרשימת החישוק", max: "💾 עבר לרשימת מקס", del: "🗑 נמחק"};
+  act(t.dataset.act, t.dataset.id, labels[t.dataset.act]);
+});
+
+load();
+setInterval(() => { if (!document.hidden) load(); }, 30000);
+</script>
+</body>
+</html>
