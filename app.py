@@ -182,35 +182,79 @@ def item_card(it):
         val = per_count
     else:
         val = {s: p["price"] for s, p in found.items()}
-    best = min(val, key=val.get) if val else None
     produce = item_icon(it)[0] == 0  # fruit & veg: compare per kilo
+    basis = "g" if val is grams else ("n" if val is per_count else "p")
+
+    def show(s):  # the number we rank by, in words: ₪1.58/100ג׳ · ₪15.80/ק״ג · ₪1.12/ביצה · ₪7.90
+        v, p = val[s], found[s]
+        if basis == "g":
+            g = "גרם" in (p.get("unit") or "")
+            if produce:
+                return f"{ils(v * 10)}/{'ק״ג' if g else 'ליטר'}"
+            return f"{ils(v)}/100{'ג׳' if g else 'מ״ל'}"
+        if basis == "n":
+            return f"{ils(v)}/יח׳"
+        return ils(v * qty)
+
+    def pack(p):  # small grey line: total price · pack size
+        size = sources.parse_size(p.get("name", ""))
+        bits = [ils(p["price"] * qty)] if basis != "p" else []
+        if size:
+            amt, kind = size
+            bits.append((f"{amt / 1000:g} ק״ג" if amt >= 1000 else f"{amt:g} ג׳") if kind == "g"
+                        else (f"{amt / 1000:g} ל׳" if amt >= 1000 else f"{amt:g} מ״ל"))
+        elif sources.parse_count(p.get("name", "")):
+            c = sources.parse_count(p["name"])
+            bits.append(f"{c[0]} {c[1]}")
+        return " · ".join(bits)
+
     head = f"{item_icon(it)[2]} <b>{H(it['text'])}</b>" + (f" ×{qty}" if qty > 1 else "")
     lines = [head]
     fixed = db.get_setting(f"fixed:{it['id']}")
     if fixed:
         lines.append(f"<i>✏️ {H(fixed)}</i>")
-    for s in STORES:
-        p = found.get(s)
-        if s == "osher" and not os.environ.get("OSHER_STORE_ID", "023"):
-            continue
-        if not p:
-            lines.append(f"➖ {SHORT[s]}  —")
-            continue
-        price = ils(p["price"] * qty)
-        info = f"<i>{pack_info(p, per_kg=produce)}</i>"
-        bar = f" <code>{bar_of(val[s], val[best])}</code>" if s in val and len(val) >= 2 else ""
-        if s == best:
-            mark = ALT_MARK[s] if s in ALT else "✅"
-            lines.append(f"{mark} {SHORT[s]}{bar}  <b>{price}</b>{info}")
+    osher_on = bool(os.environ.get("OSHER_STORE_ID", "023"))
+    regular = [s for s in REGULAR if s != "osher" or osher_on]
+    ranked = sorted([s for s in regular if s in val], key=val.get)
+    top = ranked[0] if ranked else None
+    for i, s in enumerate(ranked, 1):
+        p = found[s]
+        if i == 1:
+            lines.append(f"✅ 1. {SHORT[s]}  <b>{show(s)}</b>")
+
         else:
-            pct = round((val[s] - val[best]) / val[best] * 100) if s in val and val[best] else 0
-            lines.append(f"▫️ {SHORT[s]}{bar}  {price}{info}" + (f"  +{pct}%" if pct > 0 else ""))
-        if p.get("alt"):  # not the exact product: show what the alternative is
+            pct = round((val[s] - val[top]) / val[top] * 100) if val[top] else 0
+            lines.append(f"{i}. {SHORT[s]}  {show(s)}" + (f"  <i>+{pct}%</i>" if pct > 0 else ""))
+        if p.get("alt"):
             lines.append(f"      <i>≈ {H(p['name'][:38])}</i>")
-        elif s not in val and len(val) >= 2:  # no weight on the site: can't compare fairly, show what it is
-            lines.append(f"      <i>⚠️ בלי משקל · {H(p['name'][:34])}</i>")
-    if best and not found[best].get("alt"):
-        lines.append(f"<i>{H(found[best]['name'][:45])}</i>")
+    for s in regular:  # in the store but not comparable (no weight / different unit)
+        if s in found and s not in ranked:
+            lines.append(f"▫️ {SHORT[s]}  {ils(found[s]['price'] * qty)}  <i>· בלי משקל</i>")
+    missing = [SHORT[s] for s in regular if s not in found]
+    if missing:
+        lines.append(f"<i>➖ אין ב{', '.join(missing)}</i>")
+    lines.append("<i>── חנויות הנחה ──</i>")
+    for s in ALT:
+        p = found.get(s)
+        if not p:
+            continue
+        if s in val and top:
+            diff = round((val[s] - val[top]) / val[top] * 100) if val[top] else 0
+            if diff < 0:
+                lines.append(f"{ALT_MARK[s]} {SHORT[s]}  <b>{show(s)}</b>  <i>{diff}% מ{SHORT[top]}</i>")
+            else:
+                lines.append(f"▫️ {SHORT[s]}  {show(s)}" + (f"  <i>+{diff}%</i>" if diff > 0 else ""))
+        elif s in val:
+            lines.append(f"▫️ {SHORT[s]}  {show(s)}")
+        else:
+            lines.append(f"▫️ {SHORT[s]}  {ils(p['price'] * qty)}  <i>· בלי משקל</i>")
+        lines.append(f"      <i>{'≈ ' if p.get('alt') else ''}{H(p['name'][:38])}</i>")
+    gone = [SHORT[s] for s in ALT if s not in found]
+    if gone:
+        lines.append(f"<i>➖ אין ב{', '.join(gone)}</i>")
+    if top and not found[top].get("alt"):
+        sub = H(found[top]['name'][:40]) + (f" · {ils(found[top]['price'] * qty)}" if basis != "p" else "")
+        lines.insert(3 if fixed else 2, f"      <i>{sub}</i>")
     if it["list"] in ALT:
         lines.append(f"💾 ברשימת {SHORT[it['list']]}")
     return "\n".join(lines)
