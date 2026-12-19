@@ -17,7 +17,6 @@ UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
 SOURCES = {
     "hishook": "החישוק",
     "max": "מקס סטוק",
-    "osher": os.environ.get("OSHER_LABEL", "אושר עד"),
     "hinam": os.environ.get("HINAM_LABEL", "חינם פלוס תנובות"),
     "telem": os.environ.get("TELEM_LABEL", "תלם מרקט קדימה"),
 }
@@ -382,7 +381,7 @@ def _osher_pick(names, store):
 
 
 def fetch_osher_sync():
-    store = os.environ.get("OSHER_STORE_ID", "023")
+    store = os.environ.get("OSHER_STORE_ID", "")
     ftp = _ftp()
     try:
         names = ftp.nlst()

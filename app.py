@@ -77,7 +77,7 @@ async def check_hishook_sync(bot):
 async def maybe_refresh(force=False):
     st = db.statuses()
     server_sources = [s for s in LABEL if s not in sources.BROWSER_SYNCED
-                      and (s != "osher" or os.environ.get("OSHER_STORE_ID", "023"))]
+                      and (s != "osher" or os.environ.get("OSHER_STORE_ID"))]
     stale = [s for s in server_sources if force or s not in st or time.time() - st[s]["updated"] > REFRESH_HOURS * 3600]
     if not stale or _refresh_lock.locked():
         return
@@ -213,7 +213,7 @@ def item_card(it):
     fixed = db.get_setting(f"fixed:{it['id']}")
     if fixed:
         lines.append(f"<i>✏️ {H(fixed)}</i>")
-    osher_on = bool(os.environ.get("OSHER_STORE_ID", "023"))
+    osher_on = bool(os.environ.get("OSHER_STORE_ID"))
     regular = [s for s in REGULAR if s != "osher" or osher_on]
     ranked = sorted([s for s in regular if s in val], key=val.get)
     top = ranked[0] if ranked else None
@@ -345,7 +345,7 @@ def list_view(hh):
     if not its:
         kb = KB([[B(f"↩️ החזר: {undo['text']}"[:40], callback_data=f"undo:{undo['id']}")]]) if undo else None
         return "🎉 הרשימה ריקה. שלחו הודעה כדי להוסיף פריטים.", kb
-    active = [s for s in REGULAR if s != "osher" or os.environ.get("OSHER_STORE_ID", "023")]
+    active = [s for s in REGULAR if s != "osher" or os.environ.get("OSHER_STORE_ID")]
     tot, miss = {s: 0.0 for s in active}, {s: 0 for s in active}
     body, rows, last_dept = [], [], None
     for it in its:
